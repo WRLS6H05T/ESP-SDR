@@ -98,18 +98,24 @@ and a bottom bar that is a frequency scroller ruler: tick marks scroll as the
 frequency changes and an orange line in the middle marks the tune point.
 
 Touch: the first boot shows a **touch calibration** screen: tap the orange box in
-the top-left corner of the screen. The firmware saves the orientation and starts
-the UI. To redo it, send `TOUCHCAL` on the serial port (the deck then shows the
-same screen again).
+the top-left corner, then the orange box in the bottom-right corner. The two
+taps set the offset and scale of both touch axes (not just the direction), and
+the firmware saves them and starts the UI. Tap near the centre of each box. To
+redo it, send `TOUCHCAL` on the serial port (the deck then shows the same two
+steps again). An empty NVS or an old one-tap calibration uses the default
+mapping, which works, but the two-point calibration is more accurate at the
+screen edges.
 
 Then: drag left or right on the bottom scroller, or on the spectrum or
-waterfall, to scroll the frequency. One bar width of drag moves one full span.
-Tap on the spectrum or waterfall to tune to that point. The bottom bar is a
+waterfall, to scroll the frequency. One bar width of drag moves one full span,
+and a quick swipe keeps scrolling for a moment after you lift your finger
+(flick). Tap on the spectrum or waterfall to tune to that point. The bottom bar is a
 ruler with MHz labels that scroll with the frequency. Tap the left half of the
 top bar to open the frequency number pad (digits, `DEL`, `OK`; tap the pad
 header to cancel). Tap the right half of the top bar, gamepad L2 or the Core
 Boot button (top edge, just inside L1) to open the **settings** menu: `DC FILL` (hide the 0 Hz spike), `AVERAGE`, `MAX
-HOLD`, `SPAN`, `PRESET` (next of 2412 / 2442 / 5500), `ROTATE` (0 or 90
+HOLD`, `SPAN`, `PRESET` (next of 100 / 121 / 145 / 162 / 433 / 446 / 868 / 915 /
+1090 / 1575 / 2412 / 2442 / 5500 MHz) , `ROTATE` (0 or 90
 degrees; 90 turns the screen into portrait and moves the touch map and the
 D-pad/button map with it, saved in NVS) and `CLOSE`. In 90 mode physical
 Up/Down tune left/right and physical Left/Right change gain. Tap a
@@ -123,10 +129,11 @@ not typing, the keys are shortcuts (table below).
 | Action | Core front keys | Keyboard | Gamepad | Touch |
 | --- | --- | --- | --- | --- |
 | Tune −1 / +1 MHz | Left / Right (hold repeats) | `,` / `.` | D-pad Left / Right (hold repeats) | drag scroller (span/320 per px) |
+| Drag / swipe to scroll frequency | — | — | — | drag bottom scroller, spectrum or waterfall (flick scrolls on) |
 | Tune −10 / +10 MHz | — | Shift + `,` / `.` | L1 / R1 | — |
 | Set frequency | Power short press opens pad | digits + Enter | Select (FN_L1) opens pad | tap top bar, use the number pad |
 | Number pad cursor / press / delete / cancel | Left/Right/Up/Down, Enter, L1 (span = delete), R1 | — | D-pad, A, B, X | tap the keys |
-| Preset cycle 2412 / 2442 / 5500 | — | `#` | — | — |
+| Preset cycle (13 presets, 100 to 5500 MHz) | — | `#` | — | — |
 | Tune to point | — | — | — | tap spectrum or waterfall |
 | Gain down / up | Down / Up | `Z` / `X` | D-pad Down / Up | — |
 | Gain −10 / +10 | — | Shift + `Z` / `X` | L2 / R2 | — |

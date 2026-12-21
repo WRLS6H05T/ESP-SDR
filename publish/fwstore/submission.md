@@ -54,7 +54,7 @@ Notes:
 
 - Receive only. This firmware does not transmit.
 - Unofficial community port. Not made or supported by Attaky.
-- For the 16 MB flash only. The app starts at 0x10000 and is 761,328 bytes.
+- For the 16 MB flash only. The app starts at 0x10000 and is 763,264 bytes.
   A launcher build for the Attaky bmorcelli Launcher (SD card install) is
   available too.
 
@@ -64,7 +64,7 @@ Notes:
 | --- | --- | --- | --- |
 | `0x0` | ESP-SDR-1.0-A001-bootloader.bin | 22,512 | `9dc4c24e1ce41cfa9d6015d8ff5f5af8ee908f370341a3629c82a3b53f92985a` |
 | `0x8000` | ESP-SDR-1.0-A001-partitions.bin | 3,072 | `7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820` |
-| `0x10000` | ESP-SDR-1.0-A001-firmware.bin | 761,328 | `d1b172a4e719dd4646871f5ad3ed9414fbae9437add26784b0de2685710d470a` |
+| `0x10000` | ESP-SDR-1.0-A001-firmware.bin | 763,264 | `543fc7b8aaaf3b2b5a71087c0c59d979253814a6cfda2bd5c73229458671fe4a` |
 
 The partition table has no OTA slot (single factory app). Do not add a
 `boot_app0.bin` at `0xe000`.
@@ -89,11 +89,11 @@ Listen to the 2.4 GHz spectrum on the Attaky Cyber Deck Plus. No computer needed
 
 `publish/launcher/ESP-SDR-1.0-A001.bin` is the same app image as
 `ESP-SDR-1.0-A001-firmware.bin` (0x10000). It is a plain app image (magic
-`0xE9`, ESP32-S3, 761,328 bytes), the same format as the other SD-card app
+`0xE9`, ESP32-S3, 763,264 bytes), the same format as the other SD-card app
 firmware in Attaky-Launcher-Firmware-Ports. Launcher installs it from the SD
 card into an app partition (1.5 MB test partition or a new OTA app label). To
 install: copy the bin to a FAT32 SD card, open Launcher > SD, select the file,
-Install. `publish/launcher/ESP-SDR-1.0-A001-merged-0x0.bin` (826,864 bytes) is
+Install. `publish/launcher/ESP-SDR-1.0-A001-merged-0x0.bin` (829,824 bytes) is
 the full flash image for offset 0x0: bootloader + partition table + app. Use
 it for a single-file flash at 0x0 (esptool or the Attaky site). Launcher also
 accepts merged images from SD, but the app-only bin above is the tested
@@ -105,8 +105,8 @@ the Launcher image.
 
 - App image header: magic `0xE9`, ESP32-S3 chip id `0x9`, flash mode DIO,
   16 MB flash size, same as the working launcher ports.
-- Size 0xb9df0 (761,328 bytes) fits the 1.5 MB launcher app partition
-  (0x180000) with 0x46210 bytes free, and fits the 16 MB layout.
+- Size 0xba580 (763,264 bytes) fits the 1.5 MB launcher app partition
+  (0x180000) with 0x45a80 bytes free, and fits the 16 MB layout.
 - Icon: `img/icon.png` (512 x 512).
 - `SHA256SUMS` in `fwstore/` and `launcher/` matches the files.
 - Flashed to the Cyber Deck Plus (COM8) and boot checked with `UIDBG`.
