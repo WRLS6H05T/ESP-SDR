@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "version": "cyber-deck-plus-1.0",
+  "variants": {
+    "esp32s3": {
+      "revision": "esp32s3",
+      "label": "Attaky Cyber Deck Plus \u00b7 Core: ESP32 1.0 (ESP32-S3, 16 MB)",
+      "target": "esp32s3",
+      "chip": "ESP32-S3",
+      "version": "cyber-deck-plus-1.0",
+      "flash_size": "16MB",
+      "flash_size_policy": "minimum",
+      "flash_settings": {
+        "flash_mode": "dio",
+        "flash_size": "16MB",
+        "flash_freq": "80m"
+      },
+      "esptool_args": {
+        "after": "hard-reset",
+        "before": "default-reset",
+        "stub": true,
+        "chip": "esp32s3"
+      },
+      "parts": [
+        {
+          "name": "0-bootloader.bin",
+          "offset": 0,
+          "size": 22512,
+          "sha256": "9dc4c24e1ce41cfa9d6015d8ff5f5af8ee908f370341a3629c82a3b53f92985a",
+          "md5": "d9be31da09b3c05051b15d0861e95553"
+        },
+        {
+          "name": "1-partition-table.bin",
+          "offset": 32768,
+          "size": 3072,
+          "sha256": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820",
+          "md5": "5d61d196adc3dba01928f264eb169be7"
+        },
+        {
+          "name": "2-esp_sdr.bin",
+          "offset": 65536,
+          "size": 761328,
+          "sha256": "d1b172a4e719dd4646871f5ad3ed9414fbae9437add26784b0de2685710d470a",
+          "md5": "73136c17bb5646ae0fa11ba91d9c0a90"
+        }
+      ],
+      "build_date": "2026-12-21",
+      "git_revision": "unknown",
+      "build_timestamp": "2026-12-21T22:32:21Z"
+    }
+  }
+}

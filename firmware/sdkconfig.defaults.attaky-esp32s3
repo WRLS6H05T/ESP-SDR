@@ -1,0 +1,59 @@
+# Attaky Cyber Deck Plus — Core: ESP32 1.0 (ESP32-S3-WROOM-1U-N16R8).
+# ESP-SDR board profile for the Attaky Core.
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# 16 MB QuadSPI flash. The Attaky Core (N16R8) is validated to boot in QIO;
+# forcing DIO makes the second-stage bootloader boot-loop on this module.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+
+CONFIG_ESP_PHY_ENABLE_CERT_TEST=y
+CONFIG_ESP_PHY_DEBUG=y
+
+# The Core's USB-C port is wired through the CH340X USB-to-UART bridge on
+# UART0 (GPIO43 TX / GPIO44 RX). There is no native USB connection, so the
+# console and the ESP-SDR burst transport both use UART0.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# 8 MB octal PSRAM on the N16R8 module. The mini UI keeps its FFT and
+# waterfall buffers here because internal SRAM is full with ESP-SDR data and
+# the RF ring banks. Caps allocator: plain malloc() still prefers internal RAM.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+CONFIG_SPIRAM_MEMTEST=n
+# Put EXT_RAM_BSS_ATTR buffers (ring_capture SPEC/IQS buffers) and the Wi-Fi
+# stack BSS in PSRAM. Internal DRAM must stay below the RF ring (sram_guard.ld).
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# CONFIG_PM_ENABLE is not set
+# Leave enough non-modem SRAM for static data and task stacks.
+# CONFIG_ESP_WIFI_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_EXTRA_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_RX_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_SLP_IRAM_OPT is not set
+# CONFIG_ESP_PHY_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_AMPDU_TX_ENABLED is not set
+# CONFIG_ESP_WIFI_AMPDU_RX_ENABLED is not set
+
+CONFIG_FREERTOS_UNICORE=y
+# RING/SPEC runs keep interrupts masked for the whole run (main/common/ring_capture.c).
+# CONFIG_ESP_INT_WDT is not set
+# CONFIG_ESP_TASK_WDT_EN is not set
+# The ring banks take 128 KiB more SRAM; frame RX buffers are unused here.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
+
+# ESP-SDR burst protocol on UART0 through the CH340X bridge at 2 Mbaud.
+# The web viewer has a "Switch to 1 MBaud" fallback if the bridge or cable
+# cannot sustain 2 Mbaud.
+CONFIG_ESP_SDR_UART_ENABLED=y
+CONFIG_ESP_SDR_UART_BAUD=2000000
+CONFIG_ESP_SDR_UART_TX_PIN=43
+CONFIG_ESP_SDR_UART_RX_PIN=44
