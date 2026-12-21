@@ -13,7 +13,7 @@ Open `index.html` in a browser to see how the store entry will look.
 | Short summary | Listen to the 2.4 GHz spectrum on the Attaky Cyber Deck Plus. No computer needed. |
 | License | GPL-3.0-or-later |
 | Upstream source | https://github.com/ESPARGOS/esp-sdr |
-| Project source | TODO: add your repository URL before publishing |
+| Project source | https://github.com/WRLS6H05T/ESP-SDR |
 | Mandatory modules | Core: ESP32 1.0 |
 | Optional modules | Gamepad (Bottom) 1.0, Keyboard (Bottom) 1.0 |
 | Runs on (Complete Builds) | Cyber Deck Plus (tested); Cyber Deck (not tested) |
