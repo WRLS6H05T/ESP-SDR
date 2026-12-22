@@ -39,14 +39,14 @@
         {
           "name": "2-esp_sdr.bin",
           "offset": 65536,
-          "size": 788000,
-          "sha256": "96176bf5c6c0ca12074bfb04fe09be923e6f7f7c38dcd20702fa79bc760618bd",
-          "md5": "06888b0ad19dee20db5cb99f840b43ad"
+          "size": 789808,
+          "sha256": "73062f8367544a601d222dd67e1e794577d3974c33d65b5c952c1aaad2088815",
+          "md5": "8cf30793e2faf11e7639ceff425f905b"
         }
       ],
       "build_date": "2026-12-22",
-      "git_revision": "44684361ce848ff6e6e7a62e65b63ba0b6f3411e-dirty",
-      "build_timestamp": "2026-12-22T00:42:30Z"
+      "git_revision": "8d52d777c95dae41d5b5f87b86ab3bfa7bcc2f72-dirty",
+      "build_timestamp": "2026-12-22T01:22:28Z"
     }
   }
 }

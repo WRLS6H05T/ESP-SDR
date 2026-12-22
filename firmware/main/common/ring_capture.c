@@ -716,6 +716,7 @@ static volatile uint32_t audio_req, audio_stop_req, audio_running, audio_done;
 static volatile bool audio_mode; /* ring_capture_run driven by core 1 audio */
 static ring_config_t audio_cfg;
 static ring_audio_sink_t audio_sink;
+volatile int ring_audio_why;
 static void iqs_flush(void);
 static inline void iqs_put(int32_t i, int32_t q);
 
@@ -1475,6 +1476,7 @@ IRAM_ATTR void s3_core1_main(void) {
             audio_done = 0;
             audio_mode = true;
             audio_running = 1;
+            ring_audio_why = 0;
             MEMW();
             ring_result_t ar;
             ring_capture_run(&audio_cfg, &ar);
@@ -1702,8 +1704,13 @@ RING_HOT void ring_capture_run(const ring_config_t *cfg, ring_result_t *r) {
     const bool dual = (spec || iq) && ring_capture_dual_active() && !audio_mode;
     memset(&sx, 0, sizeof(sx));
     ld.c0_busy = ld.c1_busy = 0;
-    sx.heap_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    sx.heap_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    if (audio_mode) {
+        /* Core 1 has no FreeRTOS context: do not call heap functions (they lock). */
+        sx.heap_free = sx.heap_largest = 0;
+    } else {
+        sx.heap_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        sx.heap_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    }
     sx.mode = (uint16_t)((dual ? 1 : 0) | (dual && ring_capture_assist ? 2 : 0));
     uint32_t c1_seq = 0, c0_lost = 0, tail_seen = 0;
     uint32_t c0_cost = assist_cost + assist_cost / 3u; /* warm-up FFT + margin; grows to the max seen */
@@ -2074,15 +2081,16 @@ RING_HOT void ring_capture_run(const ring_config_t *cfg, ring_result_t *r) {
 #if CONFIG_IDF_TARGET_ESP32S3
 /* ---- on-device audio API (called from core 0, runs on core 1) ----------- */
 bool ring_audio_prepare(unsigned rate, unsigned dec, ring_audio_sink_t sink) {
-    if (audio_running || audio_req) return false;
-    if (rate != 0 && rate != 1 && rate != 6) return false;
-    if (dec < 64u || dec > 1024u || (dec & (dec - 1u))) return false;
-    if (!sink || !ring_capture_core1_alive()) return false;
+    ring_audio_why = 0;
+    if (audio_running || audio_req) { ring_audio_why = 1; return false; }
+    if (rate != 0 && rate != 1 && rate != 6) { ring_audio_why = 2; return false; }
+    if (dec < 64u || dec > 1024u || (dec & (dec - 1u))) { ring_audio_why = 3; return false; }
+    if (!sink || !ring_capture_core1_alive()) { ring_audio_why = 4; return false; }
     if (!iqs.out) {
         iqs.out = heap_caps_malloc(sizeof(iqs_header_t) + IQS_PAYLOAD + 4, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-        if (!iqs.out) return false;
+        if (!iqs.out) { ring_audio_why = 5; return false; }
     }
-    if (!fir_setup(dec)) return false;
+    if (!fir_setup(dec)) { ring_audio_why = 6; return false; }
     audio_cfg = (ring_config_t){0};
     audio_cfg.mode = RING_MODE_IQ;
     audio_cfg.rate = rate;
@@ -2095,7 +2103,7 @@ bool ring_audio_prepare(unsigned rate, unsigned dec, ring_audio_sink_t sink) {
     return true;
 }
 bool ring_audio_start(void) {
-    if (audio_running || audio_req) return false;
+    if (audio_running || audio_req) { ring_audio_why = 7; return false; }
     audio_done = 0;
     MEMW();
     audio_req = 1;

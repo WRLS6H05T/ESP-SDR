@@ -56,3 +56,6 @@ void sdr_local_audio_stop(void);
 bool sdr_local_audio_active(void);
 /* Demodulator sink, implemented in local_ui.c and called on core 1. */
 void local_ui_audio_sink(int32_t i, int32_t q);
+unsigned local_ui_audio_pairs(void);
+bool local_ui_audio_toggle(void);
+bool local_ui_audio_on(void);

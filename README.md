@@ -116,7 +116,8 @@ top bar to open the frequency number pad (digits, `DEL`, `OK`; tap the pad
 header to cancel). Tap the right half of the top bar, gamepad L2 or the Core
 Boot button (top edge, just inside L1) to open the **settings** menu: `DC FILL` (hide the 0 Hz spike), `AVERAGE`, `MAX
 HOLD`, `SPAN`, `PRESET` (next of 100 / 121 / 145 / 162 / 433 / 446 / 868 / 915 /
-1090 / 1575 / 2412 / 2442 / 5500 MHz), `AUDIO` (ON / OFF), `ROTATE` (0 or 90
+1090 / 1575 / 2412 / 2442 / 5500 MHz), `AUDIO` (ON / OFF), `VOLUME` (0 to
+100 % in 10 % steps), `ROTATE` (0 or 90
 degrees; 90 turns the screen into portrait and moves the touch map and the
 D-pad/button map with it, saved in NVS), `CALIBRATE` (three-point touch
 calibration) and `CLOSE`. In 90 mode physical
@@ -128,9 +129,13 @@ Audio: set `AUDIO` to ON in the settings menu to listen to the tuned signal
 on the Media I/O speaker. A small FM demodulator runs on the ESP32-S3 core 1
 and sends 48 kHz audio to the NS4168 amp on I2S (BCLK IO17, SDATA IO18,
 LRCLK IO21; Media I/O 1.0 datasheet, docs.attaky.com). The top bar shows
-`AUDIO`. Tuning, gain and AGC changes restart audio on the new setting. The
-spectrum and waterfall freezes while audio is ON, because the receiver is in
-audio mode. Serial commands (Web UI) answer `ERR busy` while audio is ON; set
+`AUD` and the volume, for example `AUD V70`. The `VOLUME` row sets the
+speaker volume (0 to 100 % in 10 % steps, software volume). Tuning, gain and
+AGC changes restart audio on the new setting. While audio is ON the spectrum
+and waterfall stay live: they show a 250 kHz wide view around the tuned
+frequency, built from the same filtered I/Q samples that feed the
+demodulator, and the ruler labels show one decimal MHz (for example
+`2411.9`). Serial commands (Web UI) answer `ERR busy` while audio is ON; set
 `AUDIO` back to OFF to use the Web UI. The demodulator is simple and works
 best on a strong narrowband FM signal; it is not a broadcast FM receiver
 (FM broadcast needs an upconverter on this radio).
@@ -154,7 +159,7 @@ not typing, the keys are shortcuts (table below).
 | Span 80 / 40 / 16 MHz | L1 | Tab | B | — |
 | Pause / resume | R1 | Enter | X | — |
 | Clear waterfall | — | `C` | Y | — |
-| Settings menu (DC fill, average, max hold, span, preset, audio ON / OFF, rotate 0 / 90, calibrate) | Boot top button (inside L1) opens menu | Enter / Space change, Tab close | L2 opens menu | tap right half of top bar |
+| Settings menu (DC fill, average, max hold, span, preset, audio ON / OFF, volume, rotate 0 / 90, calibrate) | Boot top button (inside L1) opens menu | Enter / Space change, Tab close | L2 opens menu | tap right half of top bar |
 
 The first gain step switches from AGC to manual gain. A long press of the Core
 power key is still the hardware power switch (power off); a short press opens
