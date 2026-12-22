@@ -717,7 +717,6 @@ static volatile bool audio_mode; /* ring_capture_run driven by core 1 audio */
 static ring_config_t audio_cfg;
 static ring_audio_sink_t audio_sink;
 static ring_raw_sink_t audio_raw_sink;
-volatile int ring_audio_why;
 static void iqs_flush(void);
 static inline void iqs_put(int32_t i, int32_t q);
 
@@ -1478,7 +1477,6 @@ IRAM_ATTR void s3_core1_main(void) {
             audio_done = 0;
             audio_mode = true;
             audio_running = 1;
-            ring_audio_why = 0;
             MEMW();
             ring_result_t ar;
             ring_capture_run(&audio_cfg, &ar);
@@ -2086,16 +2084,15 @@ void ring_audio_set_raw_sink(ring_raw_sink_t sink) {
     audio_raw_sink = sink;
 }
 bool ring_audio_prepare(unsigned rate, unsigned dec, ring_audio_sink_t sink) {
-    ring_audio_why = 0;
-    if (audio_running || audio_req) { ring_audio_why = 1; return false; }
-    if (rate != 0 && rate != 1 && rate != 6) { ring_audio_why = 2; return false; }
-    if (dec < 64u || dec > 1024u || (dec & (dec - 1u))) { ring_audio_why = 3; return false; }
-    if (!sink || !ring_capture_core1_alive()) { ring_audio_why = 4; return false; }
+    if (audio_running || audio_req) return false;
+    if (rate != 0 && rate != 1 && rate != 6) return false;
+    if (dec < 64u || dec > 1024u || (dec & (dec - 1u))) return false;
+    if (!sink || !ring_capture_core1_alive()) return false;
     if (!iqs.out) {
         iqs.out = heap_caps_malloc(sizeof(iqs_header_t) + IQS_PAYLOAD + 4, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-        if (!iqs.out) { ring_audio_why = 5; return false; }
+        if (!iqs.out) return false;
     }
-    if (!fir_setup(dec)) { ring_audio_why = 6; return false; }
+    if (!fir_setup(dec)) return false;
     audio_cfg = (ring_config_t){0};
     audio_cfg.mode = RING_MODE_IQ;
     audio_cfg.rate = rate;
@@ -2108,7 +2105,7 @@ bool ring_audio_prepare(unsigned rate, unsigned dec, ring_audio_sink_t sink) {
     return true;
 }
 bool ring_audio_start(void) {
-    if (audio_running || audio_req) { ring_audio_why = 7; return false; }
+    if (audio_running || audio_req) return false;
     audio_done = 0;
     MEMW();
     audio_req = 1;

@@ -503,21 +503,16 @@ const uint32_t *sdr_local_iq(void) {
 /* On-device audio: continuous 16 MS/s capture on core 1 with a 64x FIR
  * decimation (250 kS/s complex); local_ui_audio_sink() demodulates it.
  * The caller holds the radio lock. */
-int sdr_audio_fail;
 bool sdr_local_audio_start(void) {
-    sdr_audio_fail = 1;
     prepare_rx();
     if (!gain_applied) return false;
-    sdr_audio_fail = 2;
     ring_audio_set_raw_sink(local_ui_audio_raw);
     if (!ring_audio_prepare(6, 64, local_ui_audio_sink)) return false;
-    sdr_audio_fail = 3;
     rx_filter_apply();
     if (!ring_audio_start()) {
         rx_filter_restore();
         return false;
     }
-    sdr_audio_fail = 0;
     return true;
 }
 void sdr_local_audio_stop(void) {
@@ -614,28 +609,6 @@ static void handle_command(char *line) {
 /* The serial burst server shares the receiver with the local UI through
  * radio_lock. Binary replies are sent while the lock is held. */
 static void handle_command_locked(char *line) {
-    if (!strcmp(line, "AUDTEST")) {
-        bool on = local_ui_audio_toggle();
-        char b[128];
-        snprintf(b, sizeof(b), "A0 on=%d active=%d why=%d why2=%d pairs=%u\n", (int)on, (int)sdr_local_audio_active(),
-                 (int)ring_audio_why, (int)sdr_audio_fail, local_ui_audio_pairs());
-        reply(b);
-        uint32_t last = local_ui_audio_pairs();
-        for (int k = 0; k < 12; k++) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-            uint32_t now = local_ui_audio_pairs();
-            snprintf(b, sizeof(b), "A1 t=%d on=%d run=%d pairs=%lu rate=%lu heap=%u\n", (k + 1) * 100,
-                     (int)local_ui_audio_on(), (int)ring_audio_running(), (unsigned long)now,
-                     (unsigned long)(now - last) * 10u, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-            last = now;
-            reply(b);
-        }
-        local_ui_audio_toggle();
-        snprintf(b, sizeof(b), "A2 on=%d active=%d pairs=%u\n", (int)local_ui_audio_on(), (int)sdr_local_audio_active(),
-                 local_ui_audio_pairs());
-        reply(b);
-        return;
-    }
     if (radio_lock) xSemaphoreTake(radio_lock, portMAX_DELAY);
     if (sdr_local_audio_active() && strcmp(line, "UIDBG") != 0 && strcmp(line, "TOUCHCAL") != 0) {
         reply("ERR busy\n"); /* audio mode uses the receiver */

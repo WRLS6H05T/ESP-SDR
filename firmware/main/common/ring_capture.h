@@ -111,5 +111,4 @@ bool ring_audio_prepare(unsigned rate, unsigned dec, ring_audio_sink_t sink);
 bool ring_audio_start(void);
 void ring_audio_stop(void);
 bool ring_audio_running(void);
-extern volatile int ring_audio_why; /* last audio API failure code, 0 = none */
 #endif

@@ -58,6 +58,3 @@ bool sdr_local_audio_active(void);
 void local_ui_audio_sink(int32_t i, int32_t q);
 /* Raw IQ10 words from the audio capture, for the live wideband display. */
 void local_ui_audio_raw(const uint32_t *w, unsigned n);
-unsigned local_ui_audio_pairs(void);
-bool local_ui_audio_toggle(void);
-bool local_ui_audio_on(void);

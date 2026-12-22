@@ -707,8 +707,7 @@ static void push_wf_row(void) {
 static i2s_chan_handle_t s_i2s_tx;
 static int16_t *a_pcm;
 static volatile uint32_t a_head, a_tail;
-volatile uint32_t ui_audio_pairs;
-unsigned local_ui_audio_pairs(void) { return ui_audio_pairs; }
+static uint32_t aud_cnt; /* filtered pairs seen by the sink (rate tracking) */
 
 /* Demodulator state, touched only by core 1 (audio sink). */
 static int32_t aud_pi, aud_pq;
@@ -753,17 +752,17 @@ IRAM_ATTR void local_ui_audio_raw(const uint32_t *w, unsigned n) {
  * FM discriminator: phase step between samples, then DC block, 10 kHz low
  * pass and 250 kS/s -> 48 kHz linear interpolation into the PCM ring. */
 IRAM_ATTR void local_ui_audio_sink(int32_t i, int32_t q) {
-    ui_audio_pairs++;
+    aud_cnt++;
     /* Track the real filtered pair rate (it moves a little with UI load) so
      * the 48 kHz output keeps pace with the I2S clock. */
-    if ((ui_audio_pairs & 0x7FFu) == 0u) {
+    if ((aud_cnt & 0x7FFu) == 0u) {
         int64_t t = esp_timer_get_time();
         if (aud_n0 && t > aud_t0 + 2000) {
-            float r = (float)(ui_audio_pairs - aud_n0) * 1000000.0f / (float)(t - aud_t0);
+            float r = (float)(aud_cnt - aud_n0) * 1000000.0f / (float)(t - aud_t0);
             if (r > 100000.0f && r < 400000.0f) aud_step = (float)AUD_SR / r;
         }
         aud_t0 = t;
-        aud_n0 = ui_audio_pairs;
+        aud_n0 = aud_cnt;
     }
     if (!aud_have) {
         aud_pi = i;
@@ -835,14 +834,6 @@ static void audio_set(bool on) {
         ui_audio = false;
     }
     ui_dirty = true;
-}
-
-bool local_ui_audio_toggle(void) {
-    audio_set(!ui_audio);
-    return ui_audio;
-}
-bool local_ui_audio_on(void) {
-    return ui_audio;
 }
 
 static bool audio_i2s_init(void) {
