@@ -509,6 +509,7 @@ bool sdr_local_audio_start(void) {
     prepare_rx();
     if (!gain_applied) return false;
     sdr_audio_fail = 2;
+    ring_audio_set_raw_sink(local_ui_audio_raw);
     if (!ring_audio_prepare(6, 64, local_ui_audio_sink)) return false;
     sdr_audio_fail = 3;
     rx_filter_apply();

@@ -104,6 +104,9 @@ extern uint32_t ring_capture_c0_blocks; /* blocks core 0 handed off in the last 
  * ring_audio_prepare() allocates the filters on the calling core; call it
  * before ring_audio_start(). Sink runs on core 1 with interrupts masked. */
 typedef void (*ring_audio_sink_t)(int32_t i, int32_t q);
+/* Raw IQ10 words (all samples before decimation) for the live display. */
+typedef void (*ring_raw_sink_t)(const uint32_t *w, unsigned n);
+void ring_audio_set_raw_sink(ring_raw_sink_t sink);
 bool ring_audio_prepare(unsigned rate, unsigned dec, ring_audio_sink_t sink);
 bool ring_audio_start(void);
 void ring_audio_stop(void);

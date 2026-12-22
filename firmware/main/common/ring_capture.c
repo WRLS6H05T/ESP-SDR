@@ -716,6 +716,7 @@ static volatile uint32_t audio_req, audio_stop_req, audio_running, audio_done;
 static volatile bool audio_mode; /* ring_capture_run driven by core 1 audio */
 static ring_config_t audio_cfg;
 static ring_audio_sink_t audio_sink;
+static ring_raw_sink_t audio_raw_sink;
 volatile int ring_audio_why;
 static void iqs_flush(void);
 static inline void iqs_put(int32_t i, int32_t q);
@@ -866,6 +867,7 @@ static inline void fir_c1(const uint32_t *p, uint32_t a, fstage_t *s) {
 IRAM_ATTR static void fir_feed(const uint32_t *p, uint32_t a, uint32_t m) {
     while (m) {
         uint32_t take = m > FIR_CHUNK ? FIR_CHUNK : m, done = 0;
+        if (audio_mode && audio_raw_sink) audio_raw_sink(p + a, take);
         while ((fs1.n & 7u) && done < take) fir_c1(p, a + done++, &fs1);
         uint32_t g = (take - done) / 8u;
         if (g) {
@@ -2080,6 +2082,9 @@ RING_HOT void ring_capture_run(const ring_config_t *cfg, ring_result_t *r) {
 
 #if CONFIG_IDF_TARGET_ESP32S3
 /* ---- on-device audio API (called from core 0, runs on core 1) ----------- */
+void ring_audio_set_raw_sink(ring_raw_sink_t sink) {
+    audio_raw_sink = sink;
+}
 bool ring_audio_prepare(unsigned rate, unsigned dec, ring_audio_sink_t sink) {
     ring_audio_why = 0;
     if (audio_running || audio_req) { ring_audio_why = 1; return false; }

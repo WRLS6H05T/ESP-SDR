@@ -42,8 +42,10 @@ Features:
   NS4168 amp on the Media I/O module over I2S. Tune to a signal first. The
   top bar shows AUD and the volume, for example AUD V70. The VOLUME row sets
   the speaker volume (0-100 % in 10 % steps). While AUDIO is ON the spectrum
-  and waterfall stay live: they show a 250 kHz wide view around the tuned
-  frequency, built from the audio channel I/Q samples.
+  and waterfall stay live in the normal wideband style with whole MHz ruler
+  labels. The receiver runs at 16 MHz for audio, so the live view is 16 MHz
+  wide and the SPAN row shows 16M until audio is OFF again. The top bar shows
+  AUD16M and the volume.
 - Rotate 90 turns the screen to a 240×320 portrait layout with upright text
   and the top bar at the button edge. Touch and the button map turn with it.
   The setting is saved.
@@ -62,15 +64,15 @@ Notes:
 
 - Receive only. This firmware does not transmit.
 - Unofficial community port. Not made or supported by Attaky.
-- For the 16 MB flash only. The app starts at 0x10000 and is 789,808 bytes.
+- For the 16 MB flash only. The app starts at 0x10000 and is 789,376 bytes.
   A launcher build for the Attaky bmorcelli Launcher (SD card install) is
   available too.
 - Audio output needs the Media I/O module (NS4168 speaker amp, I2S on
   BCLK IO17, SDATA IO18, LRCLK IO21). It is a simple FM demodulator of the
   tuned signal, not a full broadcast receiver. The Web UI does not work while
   AUDIO is ON: serial commands answer ERR busy. Set AUDIO OFF to use it again.
-  The spectrum and waterfall ruler switch to the 250 kHz audio view (labels with
-  one decimal MHz) while AUDIO is ON.
+  While AUDIO is ON the live spectrum and waterfall view is 16 MHz wide (the
+  audio capture rate), with the normal whole MHz ruler labels.
 
 ## Flash files (upload these to the store)
 
@@ -78,7 +80,7 @@ Notes:
 | --- | --- | --- | --- |
 | `0x0` | ESP-SDR-1.0-A001-bootloader.bin | 22,512 | `9dc4c24e1ce41cfa9d6015d8ff5f5af8ee908f370341a3629c82a3b53f92985a` |
 | `0x8000` | ESP-SDR-1.0-A001-partitions.bin | 3,072 | `7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820` |
-| `0x10000` | ESP-SDR-1.0-A001-firmware.bin | 789,808 | `73062f8367544a601d222dd67e1e794577d3974c33d65b5c952c1aaad2088815` |
+| `0x10000` | ESP-SDR-1.0-A001-firmware.bin | 789,376 | `cb759547e2904bd844e158cb8066f204d7ca4c18563575757ed48272b79e238d` |
 
 The partition table has no OTA slot (single factory app). Do not add a
 `boot_app0.bin` at `0xe000`.
@@ -103,11 +105,11 @@ Listen to the 2.4 GHz spectrum on the Attaky Cyber Deck Plus. No computer needed
 
 `publish/launcher/ESP-SDR-1.0-A001.bin` is the same app image as
 `ESP-SDR-1.0-A001-firmware.bin` (0x10000). It is a plain app image (magic
-`0xE9`, ESP32-S3, 789,808 bytes), the same format as the other SD-card app
+`0xE9`, ESP32-S3, 789,376 bytes), the same format as the other SD-card app
 firmware in Attaky-Launcher-Firmware-Ports. Launcher installs it from the SD
 card into an app partition (1.5 MB test partition or a new OTA app label). To
 install: copy the bin to a FAT32 SD card, open Launcher > SD, select the file,
-Install. `publish/launcher/ESP-SDR-1.0-A001-merged-0x0.bin` (855,344 bytes) is
+Install. `publish/launcher/ESP-SDR-1.0-A001-merged-0x0.bin` (854,912 bytes) is
 the full flash image for offset 0x0: bootloader + partition table + app. Use
 it for a single-file flash at 0x0 (esptool or the Attaky site). Launcher also
 accepts merged images from SD, but the app-only bin above is the tested
@@ -119,8 +121,8 @@ the Launcher image.
 
 - App image header: magic `0xE9`, ESP32-S3 chip id `0x9`, flash mode DIO,
   16 MB flash size, same as the working launcher ports.
-- Size 0xc0d30 (789,808 bytes) fits the 1.5 MB launcher app partition
-  (0x180000) with 0x3f2d0 bytes free, and fits the 16 MB layout.
+- Size 0xc0b80 (789,376 bytes) fits the 1.5 MB launcher app partition
+  (0x180000) with 0x3f480 bytes free, and fits the 16 MB layout.
 - Icon: `img/icon.png` (512 x 512).
 - `SHA256SUMS` in `fwstore/` and `launcher/` matches the files.
 - Flashed to the Cyber Deck Plus (COM8) and boot checked with `UIDBG`.

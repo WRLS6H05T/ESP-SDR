@@ -131,11 +131,12 @@ and sends 48 kHz audio to the NS4168 amp on I2S (BCLK IO17, SDATA IO18,
 LRCLK IO21; Media I/O 1.0 datasheet, docs.attaky.com). The top bar shows
 `AUD` and the volume, for example `AUD V70`. The `VOLUME` row sets the
 speaker volume (0 to 100 % in 10 % steps, software volume). Tuning, gain and
-AGC changes restart audio on the new setting. While audio is ON the spectrum
-and waterfall stay live: they show a 250 kHz wide view around the tuned
-frequency, built from the same filtered I/Q samples that feed the
-demodulator, and the ruler labels show one decimal MHz (for example
-`2411.9`). Serial commands (Web UI) answer `ERR busy` while audio is ON; set
+AGC changes restart audio on the new setting. Audio does not change the
+waterfall look: while audio is ON the spectrum and waterfall stay live in the
+normal wideband style with whole MHz ruler labels. The receiver runs at
+16 MHz for audio, so the live view is 16 MHz wide and the SPAN row shows
+`16M` until audio is OFF again. The top bar shows `AUD16M` and the volume.
+Serial commands (Web UI) answer `ERR busy` while audio is ON; set
 `AUDIO` back to OFF to use the Web UI. The demodulator is simple and works
 best on a strong narrowband FM signal; it is not a broadcast FM receiver
 (FM broadcast needs an upconverter on this radio).

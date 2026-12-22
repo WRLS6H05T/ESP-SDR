@@ -572,17 +572,23 @@ static void fft_run(void) {
 }
 
 /* Audio output state and the live audio view, used before the audio code. */
-#define AUD_IQ_BUF      16384u /* packed IQ words for the on-screen 250 kHz view */
 static bool ui_audio; /* settings row AUDIO is ON */
 static int ui_vol = 7; /* speaker volume 0..10 (0..100 %) */
-static uint32_t *a_iq; /* PSRAM ring of packed IQ10 words (audio view) */
-static volatile uint32_t a_iq_wr;
+/* One raw IQ snapshot (UI_CAPTURE_N words at 16 MS/s) for the live display.
+ * Core 0 asks for a snapshot, core 1 fills it from the audio capture. */
+static uint32_t *a_raw;
+static volatile uint32_t a_raw_req, a_raw_done, a_raw_len;
+static void aud_memw(void);
 
-/* While audio is ON the receiver is busy with the audio channel. The display
- * then shows a live 250 kHz spectrum around the tuned frequency, built from
- * the same filtered I/Q pairs that feed the demodulator. */
+/* While audio is ON the receiver runs at 16 MS/s for the audio channel. The
+ * display then keeps the normal wideband look with a live 16 MHz view built
+ * from the raw I/Q words of that capture. */
 static bool audio_view_active(void) {
     return ui_audio && sdr_local_audio_active();
+}
+/* Span shown on the spectrum, waterfall and ruler (MHz). */
+static int ui_view_span_mhz(void) {
+    return audio_view_active() ? 16 : (int)rate_span[ui_rate_idx];
 }
 
 /* Capture UI_CAPTURE_N raw words, FFT them and fill col_db[]. */
@@ -595,14 +601,13 @@ static bool capture_frame(void) {
         g.code = ui_gain;
         g.maximum = ui_gain_max;
         f = ui_freq;
-        /* Take the newest UI_CAPTURE_N words, kept 256 words behind the writer. */
-        uint32_t w = a_iq_wr;
-        bool ok = a_iq && w >= (uint32_t)UI_CAPTURE_N + 256u;
-        uint32_t end = w - 256u;
-        for (int j = 0; j < UI_CAPTURE_N; j++) {
-            uint32_t k = end - (uint32_t)UI_CAPTURE_N + (uint32_t)j;
-            ui_iq[j] = ok ? a_iq[k & (AUD_IQ_BUF - 1u)] : 0u;
-        }
+        if (!a_raw || !a_raw_done) return false; /* wait for the next snapshot */
+        memcpy(ui_iq, a_raw, UI_CAPTURE_N * sizeof(uint32_t));
+        aud_memw();
+        a_raw_done = 0;
+        a_raw_len = 0;
+        aud_memw();
+        a_raw_req = 1;
     } else {
         if (!sdr_local_lock(300)) return false;
         sdr_local_get_gain(&g);
@@ -727,6 +732,23 @@ IRAM_ATTR static float aud_atan2(float y, float x) {
     return r;
 }
 
+/* Called on core 1 with raw IQ10 words (16 MS/s) for the live display.
+ * Copies only while core 0 has asked for a snapshot (one per UI frame). */
+IRAM_ATTR void local_ui_audio_raw(const uint32_t *w, unsigned n) {
+    if (!a_raw || !a_raw_req || a_raw_done || !n) return;
+    uint32_t len = a_raw_len;
+    unsigned take = n;
+    if (take > (unsigned)(UI_CAPTURE_N - len)) take = (unsigned)(UI_CAPTURE_N - len);
+    for (unsigned k = 0; k < take; k++) a_raw[len + k] = w[k];
+    len += take;
+    a_raw_len = len;
+    if (len >= (uint32_t)UI_CAPTURE_N) {
+        aud_memw();
+        a_raw_req = 0;
+        a_raw_done = 1;
+    }
+}
+
 /* Called on core 1 for every filtered IQ pair (250 kS/s, 16-bit).
  * FM discriminator: phase step between samples, then DC block, 10 kHz low
  * pass and 250 kS/s -> 48 kHz linear interpolation into the PCM ring. */
@@ -742,20 +764,6 @@ IRAM_ATTR void local_ui_audio_sink(int32_t i, int32_t q) {
         }
         aud_t0 = t;
         aud_n0 = ui_audio_pairs;
-    }
-    /* Pack the filtered pair (IQ10, bits 0..9 I, 10..19 -Q) for the live
-     * 250 kHz spectrum and waterfall on the deck screen. */
-    if (a_iq) {
-        int32_t i10 = i >> 6, q10 = (-q) >> 6;
-        if (i10 > 511) i10 = 511;
-        if (i10 < -512) i10 = -512;
-        if (q10 > 511) q10 = 511;
-        if (q10 < -512) q10 = -512;
-        uint32_t w = ((uint32_t)i10 & 0x3FFu) | (((uint32_t)q10 & 0x3FFu) << 10);
-        uint32_t wi = a_iq_wr;
-        a_iq[wi & (AUD_IQ_BUF - 1u)] = w;
-        aud_memw();
-        a_iq_wr = wi + 1u;
     }
     if (!aud_have) {
         aud_pi = i;
@@ -796,7 +804,10 @@ IRAM_ATTR void local_ui_audio_sink(int32_t i, int32_t q) {
 static bool audio_begin_locked(void) {
     if (!a_pcm) return false;
     a_head = a_tail = 0;
-    a_iq_wr = 0;
+    a_raw_done = 0;
+    a_raw_len = 0;
+    aud_memw();
+    a_raw_req = 1;
     aud_have = false;
     aud_dc = aud_lp1 = aud_lp2 = aud_phi = 0.0f;
     aud_step = 48000.0f / 247500.0f;
@@ -1334,14 +1345,7 @@ static uint32_t kb_scan_half(i2c_master_dev_handle_t dev) {
 
 /* Tap on the spectrum: tune to that x position (centre = drag start frequency). */
 static void touch_tune_x(int sx, int center) {
-    if (audio_view_active()) {
-        /* 250 kHz view tunes in 50 kHz steps, rounded to the nearest MHz. */
-        int khz = sx * 250 / (ui_w - 1) - 125;
-        int mhz = khz >= 0 ? (khz + 500) / 1000 : -((-khz + 500) / 1000);
-        tune_mhz(center + mhz);
-        return;
-    }
-    int span = (int)rate_span[ui_rate_idx];
+    int span = ui_view_span_mhz();
     int off = (sx * span + (ui_w - 1) / 2) / (ui_w - 1);
     tune_mhz(center - span / 2 + off);
 }
@@ -1349,7 +1353,7 @@ static void touch_tune_x(int sx, int center) {
 /* Drag: scroll the frequency. One bar width = one span. */
 static void touch_scroll_by(int dx) {
     if (dx == 0) return;
-    int span = audio_view_active() ? 16 : (int)rate_span[ui_rate_idx];
+    int span = ui_view_span_mhz();
     touch_scroll_acc += dx * span * 1000 / (ui_w - 1);
     int steps = touch_scroll_acc / 1000;
     touch_scroll_acc -= steps * 1000;
@@ -1721,7 +1725,7 @@ static void render_top(void) {
     else
         snprintf(freq, sizeof(freq), "%u", ui_freq);
     if (audio_view_active())
-        snprintf(right, sizeof(right), "AUD V%d", ui_vol * 10);
+        snprintf(right, sizeof(right), "AUD16M V%d", ui_vol * 10);
     else if (ui_paused)
         snprintf(right, sizeof(right), "PAUSED");
     else if (ui_manual)
@@ -1802,9 +1806,8 @@ static void render_wf(void) {
  * spectrum) to tune. Ticks scroll with frequency; the orange line in the
  * middle is the current tune point. One bar width of drag = one span. */
 static void render_scroller(void) {
-    bool zoom = audio_view_active();
-    int span = zoom ? 16 : (int)rate_span[ui_rate_idx];
-    int shift = zoom ? 0 : (int)(((uint64_t)ui_freq * 320000ULL / (uint64_t)span) % 80ULL);
+    int span = ui_view_span_mhz();
+    int shift = (int)(((uint64_t)ui_freq * 320000ULL / (uint64_t)span) % 80ULL);
     char lb[16];
     for (int sy = 0; sy < HELP_H; sy += STRIP_ROWS) {
         int rows = HELP_H - sy < STRIP_ROWS ? HELP_H - sy : STRIP_ROWS;
@@ -1824,31 +1827,16 @@ static void render_scroller(void) {
                 line[x] = __builtin_bswap16(c);
             }
         }
-        if (zoom) {
-            /* 250 kHz view: label every 50 kHz with one decimal (MHz). */
-            static const int khz[5] = {-100, -50, 0, 50, 100};
-            for (int k = 0; k < 5; k++) {
-                int x = (khz[k] + 125) * (ui_w - 1) / 250;
-                int tenth = (int)ui_freq * 10 + khz[k] / 100;
-                snprintf(lb, sizeof(lb), "%d.%d", tenth / 10, tenth % 10);
-                int w = (int)strlen(lb) * 6;
-                int lx = x - w / 2;
-                if (lx < 0) lx = 0;
-                if (lx > ui_w - w) lx = ui_w - w;
-                draw_text(s_strip, sy, rows, lx, 7, lb, 1, COL_TEXT);
-            }
-        } else {
-            for (int x = 0; x < ui_w; x++) {
-                if ((x + shift) % 80 != 0) continue;
-                int f = (int)ui_freq + ((ui_w / 2 - 1 - x) * span) / (ui_w - 1);
-                if (f < 0) continue;
-                snprintf(lb, sizeof(lb), "%d", f);
-                int w = (int)strlen(lb) * 6;
-                int lx = x + 2;
-                if (lx > ui_w - w) lx = x - 2 - w;
-                if (lx < 0) lx = 0;
-                draw_text(s_strip, sy, rows, lx, 7, lb, 1, COL_TEXT);
-            }
+        for (int x = 0; x < ui_w; x++) {
+            if ((x + shift) % 80 != 0) continue;
+            int f = (int)ui_freq + ((ui_w / 2 - 1 - x) * span) / (ui_w - 1);
+            if (f < 0) continue;
+            snprintf(lb, sizeof(lb), "%d", f);
+            int w = (int)strlen(lb) * 6;
+            int lx = x + 2;
+            if (lx > ui_w - w) lx = x - 2 - w;
+            if (lx < 0) lx = 0;
+            draw_text(s_strip, sy, rows, lx, 7, lb, 1, COL_TEXT);
         }
         push_strip(help_y + sy, rows);
     }
@@ -1981,7 +1969,7 @@ static void render_menu(void) {
     snprintf(vals[0], sizeof(vals[0]), "%s", ui_dc_fill ? "ON" : "OFF");
     snprintf(vals[1], sizeof(vals[1]), "%s", ui_avg ? "ON" : "OFF");
     snprintf(vals[2], sizeof(vals[2]), "%s", ui_maxhold ? "ON" : "OFF");
-    snprintf(vals[3], sizeof(vals[3]), "%uM", rate_span[ui_rate_idx]);
+    snprintf(vals[3], sizeof(vals[3]), "%uM", (unsigned)ui_view_span_mhz());
     snprintf(vals[4], sizeof(vals[4]), "%d", preset_next((int)ui_freq));
     snprintf(vals[MENU_AUDIO_ROW], sizeof(vals[MENU_AUDIO_ROW]), "%s", ui_audio ? "ON" : "OFF");
     snprintf(vals[MENU_VOL_ROW], sizeof(vals[MENU_VOL_ROW]), "%d%%", ui_vol * 10);
@@ -2162,7 +2150,7 @@ void local_ui_run(void) {
     controls_init();
 
     a_pcm = ui_alloc(AUD_BUF * sizeof(int16_t));
-    a_iq = ui_alloc(AUD_IQ_BUF * sizeof(uint32_t));
+    a_raw = ui_alloc(UI_CAPTURE_N * sizeof(uint32_t));
     xTaskCreatePinnedToCore(audio_task, "sdr_audio", 4096, NULL, 2, NULL, 0);
 
     gpio_config_t bl_cfg = {
