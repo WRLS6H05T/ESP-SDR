@@ -41,7 +41,7 @@ Features:
   tuned signal. A small FM demodulator runs on the ESP32-S3 and feeds the
   NS4168 amp on the Media I/O module over I2S. Tune to a signal first. The
   top bar shows AUD and the volume, for example AUD V70. The VOLUME row sets
-  the speaker volume (0-100 % in 10 % steps). While AUDIO is ON the spectrum
+  the speaker volume (0-100 % in 10 % steps; saved in NVS). While AUDIO is ON the spectrum
   and waterfall stay live in the normal wideband style with whole MHz ruler
   labels. The receiver runs at 16 MHz for audio, so the live view is 16 MHz
   wide and the SPAN row shows 16M until audio is OFF again. The top bar shows
@@ -64,7 +64,7 @@ Notes:
 
 - Receive only. This firmware does not transmit.
 - Unofficial community port. Not made or supported by Attaky.
-- For the 16 MB flash only. The app starts at 0x10000 and is 788,816 bytes.
+- For the 16 MB flash only. The app starts at 0x10000 and is 788,912 bytes.
   A launcher build for the Attaky bmorcelli Launcher (SD card install) is
   available too.
 - Audio output needs the Media I/O module (NS4168 speaker amp, I2S on
@@ -80,7 +80,7 @@ Notes:
 | --- | --- | --- | --- |
 | `0x0` | ESP-SDR-1.0-A001-bootloader.bin | 22,512 | `9dc4c24e1ce41cfa9d6015d8ff5f5af8ee908f370341a3629c82a3b53f92985a` |
 | `0x8000` | ESP-SDR-1.0-A001-partitions.bin | 3,072 | `7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820` |
-| `0x10000` | ESP-SDR-1.0-A001-firmware.bin | 788,816 | `aff353299d75a854f18fb6c5382b3ba3adcfa6108a6409a1842af5fb7c1c13a5` |
+| `0x10000` | ESP-SDR-1.0-A001-firmware.bin | 788,912 | `c5ffa6bce712c38f8db58ae96ea50167929543179ddc53d7ab607d9e47cb3135` |
 
 The partition table has no OTA slot (single factory app). Do not add a
 `boot_app0.bin` at `0xe000`.
@@ -105,11 +105,11 @@ Listen to the 2.4 GHz spectrum on the Attaky Cyber Deck Plus. No computer needed
 
 `publish/launcher/ESP-SDR-1.0-A001.bin` is the same app image as
 `ESP-SDR-1.0-A001-firmware.bin` (0x10000). It is a plain app image (magic
-`0xE9`, ESP32-S3, 788,816 bytes), the same format as the other SD-card app
+`0xE9`, ESP32-S3, 788,912 bytes), the same format as the other SD-card app
 firmware in Attaky-Launcher-Firmware-Ports. Launcher installs it from the SD
 card into an app partition (1.5 MB test partition or a new OTA app label). To
 install: copy the bin to a FAT32 SD card, open Launcher > SD, select the file,
-Install. `publish/launcher/ESP-SDR-1.0-A001-merged-0x0.bin` (854,352 bytes) is
+Install. `publish/launcher/ESP-SDR-1.0-A001-merged-0x0.bin` (854,448 bytes) is
 the full flash image for offset 0x0: bootloader + partition table + app. Use
 it for a single-file flash at 0x0 (esptool or the Attaky site). Launcher also
 accepts merged images from SD, but the app-only bin above is the tested
@@ -121,8 +121,8 @@ the Launcher image.
 
 - App image header: magic `0xE9`, ESP32-S3 chip id `0x9`, flash mode DIO,
   16 MB flash size, same as the working launcher ports.
-- Size 0xc0950 (788,816 bytes) fits the 1.5 MB launcher app partition
-  (0x180000) with 0x3f6b0 bytes free, and fits the 16 MB layout.
+- Size 0xc09b0 (788,912 bytes) fits the 1.5 MB launcher app partition
+  (0x180000) with 0x3f650 bytes free, and fits the 16 MB layout.
 - Icon: `img/icon.png` (512 x 512).
 - `SHA256SUMS` in `fwstore/` and `launcher/` matches the files.
 - Flashed to the Cyber Deck Plus (COM8) and boot checked with `UIDBG`.

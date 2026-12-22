@@ -130,7 +130,7 @@ on the Media I/O speaker. A small FM demodulator runs on the ESP32-S3 core 1
 and sends 48 kHz audio to the NS4168 amp on I2S (BCLK IO17, SDATA IO18,
 LRCLK IO21; Media I/O 1.0 datasheet, docs.attaky.com). The top bar shows
 `AUD` and the volume, for example `AUD V70`. The `VOLUME` row sets the
-speaker volume (0 to 100 % in 10 % steps, software volume). Tuning, gain and
+speaker volume (0 to 100 % in 10 % steps, software volume; saved in NVS). Tuning, gain and
 AGC changes restart audio on the new setting. Audio does not change the
 waterfall look: while audio is ON the spectrum and waterfall stay live in the
 normal wideband style with whole MHz ruler labels. The receiver runs at

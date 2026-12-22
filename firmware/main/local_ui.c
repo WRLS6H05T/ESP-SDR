@@ -573,7 +573,26 @@ static void fft_run(void) {
 
 /* Audio output state and the live audio view, used before the audio code. */
 static bool ui_audio; /* settings row AUDIO is ON */
-static int ui_vol = 7; /* speaker volume 0..10 (0..100 %) */
+static int ui_vol = 7; /* speaker volume 0..10 (0..100 %), saved in NVS */
+
+/* Load/save the speaker volume (menu row VOLUME), default 70 %. */
+static void vol_load(void) {
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open(CAL_NS, NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_u8(h, "vol", &v) == ESP_OK && v <= 10) ui_vol = (int)v;
+        nvs_close(h);
+    }
+}
+
+static void vol_save(void) {
+    nvs_handle_t h;
+    if (nvs_open(CAL_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "vol", (uint8_t)ui_vol);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
 /* One raw IQ snapshot (UI_CAPTURE_N words at 16 MS/s) for the live display.
  * Core 0 asks for a snapshot, core 1 fills it from the audio capture. */
 static uint32_t *a_raw;
@@ -1089,6 +1108,7 @@ static void menu_adjust(int delta) {
         break;
     case MENU_VOL_ROW:
         ui_vol = (ui_vol + (delta >= 0 ? 1 : 10)) % 11;
+        vol_save();
         ui_dirty = true;
         break;
     case MENU_ROT_ROW:
@@ -2105,6 +2125,7 @@ void local_ui_debug(char *out, size_t len) {
 /* ---- Init / main loop ----------------------------------------------------- */
 void local_ui_run(void) {
     cal_load();
+    vol_load();
     layout_update();
     fft_re = ui_alloc(FFT_N * sizeof(float));
     fft_im = ui_alloc(FFT_N * sizeof(float));
