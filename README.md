@@ -97,14 +97,14 @@ Screen layout (320×240): top bar with center frequency, span and gain mode
 and a bottom bar that is a frequency scroller ruler: tick marks scroll as the
 frequency changes and an orange line in the middle marks the tune point.
 
-Touch: the first boot shows a **touch calibration** screen: tap the orange box in
-the top-left corner, then the orange box in the bottom-right corner. The two
-taps set the offset and scale of both touch axes (not just the direction), and
-the firmware saves them and starts the UI. Tap near the centre of each box. To
-redo it, send `TOUCHCAL` on the serial port (the deck then shows the same two
-steps again). An empty NVS or an old one-tap calibration uses the default
-mapping, which works, but the two-point calibration is more accurate at the
-screen edges.
+Touch: the firmware has a default touch map that works on the Cyber Deck
+Plus. For an exact fit, open the settings menu and pick `CALIBRATE`, or send
+`TOUCHCAL` on the serial port. Tap the centre of the orange box at the
+top-left corner, then at the top-right corner, then at the bottom-right
+corner. The three taps set the axis order, direction, scale and offset of the
+touch panel, and the firmware saves them in NVS and returns to the UI. If the
+taps do not fit (too close together or a missed tap), the screen says `TAPS
+DID NOT FIT - RETRY` and starts again. An empty NVS uses the defaults.
 
 Then: drag left or right on the bottom scroller, or on the spectrum or
 waterfall, to scroll the frequency. One bar width of drag moves one full span,
@@ -115,9 +115,10 @@ top bar to open the frequency number pad (digits, `DEL`, `OK`; tap the pad
 header to cancel). Tap the right half of the top bar, gamepad L2 or the Core
 Boot button (top edge, just inside L1) to open the **settings** menu: `DC FILL` (hide the 0 Hz spike), `AVERAGE`, `MAX
 HOLD`, `SPAN`, `PRESET` (next of 100 / 121 / 145 / 162 / 433 / 446 / 868 / 915 /
-1090 / 1575 / 2412 / 2442 / 5500 MHz) , `ROTATE` (0 or 90
+1090 / 1575 / 2412 / 2442 / 5500 MHz), `ROTATE` (0 or 90
 degrees; 90 turns the screen into portrait and moves the touch map and the
-D-pad/button map with it, saved in NVS) and `CLOSE`. In 90 mode physical
+D-pad/button map with it, saved in NVS), `CALIBRATE` (two-point touch
+calibration) and `CLOSE`. In 90 mode physical
 Up/Down tune left/right and physical Left/Right change gain. Tap a
 row to change it, or use D-pad + A (Enter) and B (Tab) to close; tap the
 header to close.

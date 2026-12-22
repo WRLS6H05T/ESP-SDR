@@ -140,6 +140,7 @@ static int kp_top_y(void);
 static int kp_row_h(void);
 static int kp_sep_x(int c);
 static void render_menu(void);
+void local_ui_calibrate(void);
 
 static bool lcd_trans_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *edata, void *ctx) {
     (void)io;
@@ -335,10 +336,11 @@ static int menu_sel;
 static bool ui_dc_fill, ui_avg, ui_maxhold;
 /* Screen orientation: false = normal (0), true = turned 180 degrees.
  * Stored in NVS (namespace uical, key "flip"). The touch map flips too. */
-#define MENU_ROWS          7
-#define MENU_Y0            30
-#define MENU_RH            29
-#define MENU_CLOSE_ROW     6
+#define MENU_ROWS          8
+#define MENU_Y0            24
+#define MENU_RH            27
+#define MENU_CAL_ROW       6
+#define MENU_CLOSE_ROW     7
 static char ui_edit[6];
 static int ui_edit_len;
 static bool ui_shift; /* keyboard Shift key is held (left half R3C0) */
@@ -369,25 +371,29 @@ static bool touch_read_raw(int *tx, int *ty, bool *down) {
     return true;
 }
 
-/* Touch calibration. The controller reports two raw axes (tx, ty). They map
- * with a linear function to the panel's physical axes: u = long side
- * (0..239), v = short side (0..319):
- *   u = (tx * cal_ax + cal_bx) / CAL_FP,  v = (ty * cal_ay + cal_by) / CAL_FP
- * Two taps on the calibration screen (orange box at the top-left corner,
- * then at the bottom-right corner) measure gain and offset for both axes.
- * Stored in NVS (namespace uical). */
+/* Touch calibration. The FT6636 reports the panel's native portrait frame:
+ * tx = short side (0..239), ty = long side (0..319). The UI turns that frame
+ * into landscape: screen x comes from ty and screen y from tx. A 3-point
+ * calibration (orange boxes at the top-left, top-right and bottom-right)
+ * fits a full affine map from raw (tx, ty) to the panel's long axis P
+ * (0..319) and short axis Q (0..239):
+ *   P = (tx*ap + ty*bp + cp) / CAL_FP   (landscape screen x)
+ *   Q = (tx*aq + ty*bq + cq) / CAL_FP   (landscape screen y)
+ * That measures swap, direction, scale and offset. Stored in NVS (uical). */
 #define CAL_FP 4096
 #define CAL_BOX 48 /* calibration target size in screen pixels */
-static int cal_ax = -CAL_FP, cal_bx = 239 * CAL_FP; /* default: u = 239 - tx */
-static int cal_ay = CAL_FP, cal_by = 0;             /* default: v = ty */
-static int cal_x_flip = 1, cal_y_flip = 0;          /* for UIDBG display */
+/* Defaults: P = ty, Q = tx (the Cyber Deck Plus orientation). */
+static int cal_ap = 0, cal_bp = CAL_FP, cal_cp = 0;
+static int cal_aq = CAL_FP, cal_bq = 0, cal_cq = 0;
+static int cal_x_flip = 1, cal_y_flip = 0; /* for UIDBG display */
 static bool ui_calibrating;
-static int cal_step;         /* 0 = top-left target, 1 = bottom-right target */
-static int cal_tx1, cal_ty1; /* raw reading of the top-left tap */
+static int cal_step;             /* 0 = top-left, 1 = top-right, 2 = bottom-right */
+static int cal_err;              /* 1 = last taps did not fit, retry */
+static int cal_tx[3], cal_ty[3]; /* raw readings of the three taps */
 #define CAL_NS "uical"
 
-static int cal_apply(int t, int a, int b) {
-    long long v = ((long long)t * a + b + CAL_FP / 2) / CAL_FP;
+static int cal_eval(int tx, int ty, int a, int b, int c) {
+    long long v = ((long long)tx * a + (long long)ty * b + c + CAL_FP / 2) / CAL_FP;
     if (v < -1000000) v = -1000000;
     if (v > 1000000) v = 1000000;
     return (int)v;
@@ -397,29 +403,28 @@ static void cal_load(void) {
     nvs_handle_t h;
     uint8_t v = 0;
     if (nvs_open(CAL_NS, NVS_READONLY, &h) == ESP_OK) {
+        int32_t ap, bp, cp, aq, bq, cq;
+        if (nvs_get_i32(h, "ap", &ap) == ESP_OK && nvs_get_i32(h, "bp", &bp) == ESP_OK &&
+            nvs_get_i32(h, "cp", &cp) == ESP_OK && nvs_get_i32(h, "aq", &aq) == ESP_OK &&
+            nvs_get_i32(h, "bq", &bq) == ESP_OK && nvs_get_i32(h, "cq", &cq) == ESP_OK) {
+            cal_ap = (int)ap;
+            cal_bp = (int)bp;
+            cal_cp = (int)cp;
+            cal_aq = (int)aq;
+            cal_bq = (int)bq;
+            cal_cq = (int)cq;
+        }
         if (nvs_get_u8(h, "orient", &v) == ESP_OK && (v & 0xF0) == 0xA0) {
             cal_x_flip = (v >> 1) & 1;
             cal_y_flip = v & 1;
-        }
-        int32_t ax, bx, ay, by;
-        if (nvs_get_i32(h, "ax", &ax) == ESP_OK && nvs_get_i32(h, "bx", &bx) == ESP_OK &&
-            nvs_get_i32(h, "ay", &ay) == ESP_OK && nvs_get_i32(h, "by", &by) == ESP_OK && ax != 0 &&
-            ay != 0) {
-            cal_ax = (int)ax;
-            cal_bx = (int)bx;
-            cal_ay = (int)ay;
-            cal_by = (int)by;
-            cal_x_flip = cal_ax < 0;
-            cal_y_flip = cal_ay < 0;
         }
         uint8_t f = 0;
         if (nvs_get_u8(h, "flip", &f) == ESP_OK && f != 0) ui_flip = true;
         nvs_close(h);
     }
-    /* No stored calibration (new flash, merged image or store install) or
-     * only the old one-tap value: use the defaults above, which work on the
-     * Cyber Deck Plus. Send TOUCHCAL on serial to run the two-point
-     * calibration for better edge accuracy. */
+    /* No stored 3-point calibration (new flash, merged image or store
+     * install): use the defaults above, which work on the Cyber Deck Plus.
+     * Send TOUCHCAL on serial or use the menu row CALIBRATE to redo it. */
 }
 
 static void flip_save(void) {
@@ -434,50 +439,51 @@ static void flip_save(void) {
 static void cal_save(void) {
     nvs_handle_t h;
     if (nvs_open(CAL_NS, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_i32(h, "ax", cal_ax);
-        nvs_set_i32(h, "bx", cal_bx);
-        nvs_set_i32(h, "ay", cal_ay);
-        nvs_set_i32(h, "by", cal_by);
-        uint8_t v = (uint8_t)(0xA0 | ((cal_ax < 0) << 1) | (cal_ay < 0));
+        nvs_set_i32(h, "ap", cal_ap);
+        nvs_set_i32(h, "bp", cal_bp);
+        nvs_set_i32(h, "cp", cal_cp);
+        nvs_set_i32(h, "aq", cal_aq);
+        nvs_set_i32(h, "bq", cal_bq);
+        nvs_set_i32(h, "cq", cal_cq);
+        uint8_t v = (uint8_t)(0xA0 | ((cal_x_flip & 1) << 1) | (cal_y_flip & 1));
         nvs_set_u8(h, "orient", v);
         nvs_commit(h);
         nvs_close(h);
     }
 }
 
-/* Physical panel target (u, v) for the centre of the orange calibration box
- * in the current layout. */
-static void cal_target(int step, int *u, int *v) {
-    int csx = step ? ui_w - CAL_BOX / 2 : CAL_BOX / 2;
-    int csy = step ? ui_h - CAL_BOX / 2 : CAL_BOX / 2;
+/* Panel target (P, Q) for the centre of the orange box for step 0..2 in the
+ * current layout. */
+static void cal_target(int step, int *p, int *q) {
+    int csx = (step == 0) ? CAL_BOX / 2 : ui_w - CAL_BOX / 2;
+    int csy = (step == 2) ? ui_h - CAL_BOX / 2 : CAL_BOX / 2;
     if (ui_flip) {
-        *u = (319 - csy) * 239 / 319;
-        *v = csx * 319 / 239;
+        *p = csx * 319 / 239;
+        *q = (319 - csy) * 239 / 319;
     } else {
-        *u = csx * 239 / 319;
-        *v = csy * 319 / 239;
+        *p = csx;
+        *q = csy;
     }
 }
 
-/* Map controller coordinates to screen pixels. Native touch: tx = short side
- * (0..239), ty = long side (0..319). The UI is rotated so screen x follows
- * tx (scaled 240 -> 320) and screen y follows ty (scaled 320 -> 240). */
+/* Map controller coordinates to screen pixels. Raw frame: tx = short side
+ * (0..239), ty = long side (0..319). Landscape: screen x = P, y = Q. */
 static void touch_map(int tx, int ty, int *sx, int *sy) {
     int x = 0, y = 0;
-    int ux = cal_apply(tx, cal_ax, cal_bx); /* physical long axis 0..239 */
-    int vy = cal_apply(ty, cal_ay, cal_by); /* physical short axis 0..319 */
-    if (ux < 0) ux = 0;
-    if (ux > 239) ux = 239;
-    if (vy < 0) vy = 0;
-    if (vy > 319) vy = 319;
+    int P = cal_eval(tx, ty, cal_ap, cal_bp, cal_cp); /* long panel axis 0..319 */
+    int Q = cal_eval(tx, ty, cal_aq, cal_bq, cal_cq); /* short panel axis 0..239 */
+    if (P < 0) P = 0;
+    if (P > 319) P = 319;
+    if (Q < 0) Q = 0;
+    if (Q > 239) Q = 239;
     if (ui_flip) {
-        /* 90 degree portrait: u along the short side (0..239), v 0..319. */
-        x = (vy * 239 + 159) / 319;
-        y = 319 - (ux * 319 + 119) / 239;
+        /* 90 degree portrait: P runs down the screen, Q runs left. */
+        x = (P * 239 + 159) / 319;
+        y = 319 - (Q * 319 + 119) / 239;
     } else {
-        /* Landscape: screen x follows the long axis, y the short axis. */
-        x = (ux * 319 + 119) / 239;
-        y = (vy * 239 + 159) / 319;
+        /* Landscape: P = screen x, Q = screen y. */
+        x = P;
+        y = Q;
     }
     if (x < 0) x = 0;
     if (x > ui_w - 1) x = ui_w - 1;
@@ -796,7 +802,8 @@ static int preset_next(int cur) {
     return ui_presets[0];
 }
 
-/* Settings menu rows: 0 DC fill, 1 average, 2 max hold, 3 span, 4 preset, 5 close. */
+/* Settings menu rows: 0 DC fill, 1 average, 2 max hold, 3 span, 4 preset,
+ * 5 rotate, 6 calibrate touch, 7 close. */
 static void menu_adjust(int delta) {
     switch (menu_sel) {
     case 0:
@@ -844,7 +851,11 @@ static void menu_adjust(int delta) {
         touch_scroll = false;
         touch_tap_tune = false;
         break;
-    case 6:
+    case MENU_CAL_ROW:
+        ui_menu = false;
+        local_ui_calibrate();
+        break;
+    case MENU_CLOSE_ROW:
         ui_menu = false;
         break;
     default:
@@ -1079,44 +1090,67 @@ static void poll_touch(void) {
     touch_last_tx = tx;
     touch_last_ty = ty;
     if (ui_calibrating) {
-        /* Two-point calibration: step 0 waits for a tap on the top-left orange
-         * box, step 1 waits for a tap on the bottom-right orange box. The two
-         * raw points give the gain and offset of both touch axes. */
+        /* 3-point calibration: one tap on each orange box (top-left,
+         * top-right, bottom-right). The three raw points fit an affine map
+         * that handles axis swap, direction, scale and offset. */
         if (down && !touch_down) {
             touch_down = true;
             touch_mom = 0;
             touch_mom_frac = 0;
             dbg_seen_touch++;
-            if (cal_step == 0) {
-                cal_tx1 = tx;
-                cal_ty1 = ty;
-                cal_step = 1;
+            if (cal_step >= 0 && cal_step < 3) {
+                cal_tx[cal_step] = tx;
+                cal_ty[cal_step] = ty;
+                cal_err = 0;
+                cal_step++;
                 ui_dirty = true;
-            } else {
-                int u1, v1, u2, v2;
-                cal_target(0, &u1, &v1);
-                cal_target(1, &u2, &v2);
-                int dt = tx - cal_tx1;
-                int dv = ty - cal_ty1;
-                if ((dt >= 30 || dt <= -30) && (dv >= 30 || dv <= -30)) {
-                    int ax = (int)lroundf((float)(u2 - u1) * (float)CAL_FP / (float)dt);
-                    int bx = (int)lroundf((float)u1 * (float)CAL_FP - (float)ax * (float)cal_tx1);
-                    int ay = (int)lroundf((float)(v2 - v1) * (float)CAL_FP / (float)dv);
-                    int by = (int)lroundf((float)v1 * (float)CAL_FP - (float)ay * (float)cal_ty1);
-                    if (ax != 0 && ay != 0) {
-                        cal_ax = ax;
-                        cal_bx = bx;
-                        cal_ay = ay;
-                        cal_by = by;
-                        cal_x_flip = ax < 0;
-                        cal_y_flip = ay < 0;
-                        cal_save();
-                        ui_calibrating = false;
-                        cal_step = 0;
-                        touch_scroll = false;
-                        touch_tap_tune = false;
-                        ui_dirty = true;
-                    }
+            }
+            if (cal_step == 3) {
+                double x1 = cal_tx[0], y1 = cal_ty[0];
+                double x2 = cal_tx[1], y2 = cal_ty[1];
+                double x3 = cal_tx[2], y3 = cal_ty[2];
+                double det = x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2);
+                int p[3], q[3];
+                for (int i = 0; i < 3; i++) cal_target(i, &p[i], &q[i]);
+                double v1[3] = {p[0], p[1], p[2]};
+                double v2[3] = {q[0], q[1], q[2]};
+                double coef[2][3];
+                bool ok = fabs(det) > 10000.0;
+                for (int k = 0; k < 2 && ok; k++) {
+                    double *v = k == 0 ? v1 : v2;
+                    double va = (v[0] * (y2 - y3) + v[1] * (y3 - y1) + v[2] * (y1 - y2)) / det;
+                    double vb = (x1 * (v[1] - v[2]) + x2 * (v[2] - v[0]) + x3 * (v[0] - v[1])) / det;
+                    double vc = (x1 * (y2 * v[2] - y3 * v[1]) + x2 * (y3 * v[0] - y1 * v[2]) +
+                                 x3 * (y1 * v[1] - y2 * v[0])) / det;
+                    if (!isfinite(va) || !isfinite(vb) || !isfinite(vc)) ok = false;
+                    coef[k][0] = va;
+                    coef[k][1] = vb;
+                    coef[k][2] = vc;
+                }
+                if (ok) {
+                    double lin = coef[0][0] * coef[1][1] - coef[1][0] * coef[0][1];
+                    ok = fabs(lin) > 0.2 && fabs(lin) < 5.0;
+                }
+                if (ok) {
+                    cal_ap = (int)lround(coef[0][0] * CAL_FP);
+                    cal_bp = (int)lround(coef[0][1] * CAL_FP);
+                    cal_cp = (int)lround(coef[0][2] * CAL_FP);
+                    cal_aq = (int)lround(coef[1][0] * CAL_FP);
+                    cal_bq = (int)lround(coef[1][1] * CAL_FP);
+                    cal_cq = (int)lround(coef[1][2] * CAL_FP);
+                    cal_x_flip = cal_bp < 0;
+                    cal_y_flip = cal_aq < 0;
+                    cal_save();
+                    ui_calibrating = false;
+                    cal_step = 0;
+                    cal_err = 0;
+                    touch_scroll = false;
+                    touch_tap_tune = false;
+                    ui_dirty = true;
+                } else {
+                    cal_step = 0;
+                    cal_err = 1;
+                    ui_dirty = true;
                 }
             }
         } else if (!down) {
@@ -1617,15 +1651,18 @@ static void render_keypad(void) {
 }
 
 /* Touch calibration screen: tap the orange box at the top-left corner, then
- * the orange box at the bottom-right corner. */
+ * the top-right corner, then the bottom-right corner. */
 static void render_cal(void) {
     const char *l1 = "CALIBRATE TOUCH";
     const char *l2 = "TOUCH THE ORANGE BOX";
-    const char *l3 = cal_step ? "AT THE BOTTOM RIGHT CORNER" : "AT THE TOP LEFT CORNER";
-    const char *l4 = cal_step ? "STEP 2 OF 2" : "STEP 1 OF 2";
-    const char *l5 = "SERIAL TOUCHCAL = REDO";
-    int bx0 = cal_step ? ui_w - CAL_BOX : 0;
-    int by0 = cal_step ? ui_h - CAL_BOX : 0;
+    const char *l3 = cal_step == 0 ? "AT THE TOP LEFT CORNER"
+                     : (cal_step == 1 ? "AT THE TOP RIGHT CORNER" : "AT THE BOTTOM RIGHT CORNER");
+    static const char *const steps[3] = {"STEP 1 OF 3", "STEP 2 OF 3", "STEP 3 OF 3"};
+    int st = cal_step < 0 ? 0 : (cal_step > 2 ? 2 : cal_step);
+    const char *l4 = steps[st];
+    const char *l5 = cal_err ? "TAPS DID NOT FIT - RETRY" : "SERIAL TOUCHCAL = REDO";
+    int bx0 = cal_step == 0 ? 0 : ui_w - CAL_BOX;
+    int by0 = cal_step == 2 ? ui_h - CAL_BOX : 0;
     for (int sy = 0; sy < ui_h; sy += STRIP_ROWS) {
         int rows = ui_h - sy < STRIP_ROWS ? ui_h - sy : STRIP_ROWS;
         fill_strip(s_strip, rows, COL_BG);
@@ -1648,7 +1685,7 @@ static void render_cal(void) {
 /* Settings menu: extra options from the web page. Tap a row to change it;
  * tap the header to close. Keys/gamepad: D-pad moves, A/Enter changes, B/X close. */
 static void render_menu(void) {
-    static const char *const labels[MENU_ROWS] = {"DC FILL", "AVERAGE", "MAX HOLD", "SPAN", "PRESET", "ROTATE", "CLOSE"};
+    static const char *const labels[MENU_ROWS] = {"DC FILL", "AVERAGE", "MAX HOLD", "SPAN", "PRESET", "ROTATE", "CALIBRATE", "CLOSE"};
     char vals[MENU_ROWS][12];
     snprintf(vals[0], sizeof(vals[0]), "%s", ui_dc_fill ? "ON" : "OFF");
     snprintf(vals[1], sizeof(vals[1]), "%s", ui_avg ? "ON" : "OFF");
@@ -1657,6 +1694,7 @@ static void render_menu(void) {
     snprintf(vals[4], sizeof(vals[4]), "%d", preset_next((int)ui_freq));
     snprintf(vals[5], sizeof(vals[5]), "%s", ui_flip ? "90" : "0");
     vals[6][0] = 0;
+    vals[7][0] = 0;
     const char *title = "SETTINGS";
     int tw = (int)strlen(title) * 12;
     int sy0 = MENU_Y0 + menu_sel * MENU_RH;
@@ -1667,7 +1705,7 @@ static void render_menu(void) {
             uint16_t *line = s_strip + r * ui_w;
             for (int x = 0; x < ui_w; x++) {
                 uint16_t c = COL_BG;
-                if (y == 26)
+                if (y == 21)
                     c = COL_GRID;
                 else if (y >= sy0 && y <= sy0 + MENU_RH - 2 && x >= 2 && x <= ui_w - 3) {
                     bool edge = (y < sy0 + 2) || (y > sy0 + MENU_RH - 4) || (x < 4) || (x > ui_w - 4);
@@ -1676,7 +1714,7 @@ static void render_menu(void) {
                 line[x] = __builtin_bswap16(c);
             }
         }
-        draw_text(s_strip, sy, rows, (ui_w - tw) / 2, 7, title, 2, COL_TRACE);
+        draw_text(s_strip, sy, rows, (ui_w - tw) / 2, 4, title, 2, COL_TRACE);
         for (int row = 0; row < MENU_ROWS; row++) {
             int ty = MENU_Y0 + row * MENU_RH + 6;
             draw_text(s_strip, sy, rows, 12, ty, labels[row], 2, row == menu_sel ? COL_TEXT : COL_DIM);
@@ -1692,6 +1730,7 @@ static void render_menu(void) {
 void local_ui_calibrate(void) {
     ui_calibrating = true;
     cal_step = 0;
+    cal_err = 0;
     touch_down = false;
     touch_scroll = false;
     touch_tap_tune = false;
