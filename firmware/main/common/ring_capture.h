@@ -98,4 +98,14 @@ bool ring_capture_dual_active(void);
 void ring_capture_set_dual(bool on);
 extern bool ring_capture_assist;        /* core 0 helps core 1 between bank switches */
 extern uint32_t ring_capture_c0_blocks; /* blocks core 0 handed off in the last run */
+
+/* On-device audio: core 1 runs a continuous decimated IQ capture (IQ mode)
+ * and sends the filtered I/Q pairs to a sink instead of the serial link.
+ * ring_audio_prepare() allocates the filters on the calling core; call it
+ * before ring_audio_start(). Sink runs on core 1 with interrupts masked. */
+typedef void (*ring_audio_sink_t)(int32_t i, int32_t q);
+bool ring_audio_prepare(unsigned rate, unsigned dec, ring_audio_sink_t sink);
+bool ring_audio_start(void);
+void ring_audio_stop(void);
+bool ring_audio_running(void);
 #endif

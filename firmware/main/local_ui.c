@@ -15,6 +15,8 @@
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
+#include "driver/i2s_std.h"
+#include "esp_attr.h"
 #include "driver/spi_master.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
@@ -336,11 +338,13 @@ static int menu_sel;
 static bool ui_dc_fill, ui_avg, ui_maxhold;
 /* Screen orientation: false = normal (0), true = turned 180 degrees.
  * Stored in NVS (namespace uical, key "flip"). The touch map flips too. */
-#define MENU_ROWS          8
-#define MENU_Y0            24
-#define MENU_RH            27
-#define MENU_CAL_ROW       6
-#define MENU_CLOSE_ROW     7
+#define MENU_ROWS          9
+#define MENU_Y0            20
+#define MENU_RH            24
+#define MENU_AUDIO_ROW     5
+#define MENU_ROT_ROW       6
+#define MENU_CAL_ROW       7
+#define MENU_CLOSE_ROW     8
 static char ui_edit[6];
 static int ui_edit_len;
 static bool ui_shift; /* keyboard Shift key is held (left half R3C0) */
@@ -648,6 +652,173 @@ static void push_wf_row(void) {
     }
 }
 
+/* ---- Audio output (Media I/O NS4168 I2S speaker amp) ----------------------
+ * The Media I/O module (Media Junior) carries an NS4168 mono Class-D amp on
+ * I2S: BCLK IO17, SDATA IO18, LRCLK IO21 (Attaky docs: Expand: Media I/O 1.0).
+ * NS4168 takes standard Philips I2S, 8..96 kHz, 16-bit; it plays one channel
+ * (picked by its CTRL pin), so the same mono sample goes into L and R.
+ * Core 1 runs the continuous IQ capture (250 kS/s), FM-demodulates it and
+ * writes 48 kHz mono samples into a PSRAM ring. A core 0 task feeds I2S. */
+#define AUD_GPIO_BCLK   17
+#define AUD_GPIO_WS     21
+#define AUD_GPIO_DOUT   18
+#define AUD_SR          48000
+#define AUD_BUF         16384u /* mono samples in the PSRAM ring (power of 2) */
+#define AUD_RATE_CODE   6u     /* 16 MS/s */
+#define AUD_DEC         64u    /* 16 MS/s / 64 = 250 kS/s complex */
+static bool ui_audio; /* settings row AUDIO is ON */
+static i2s_chan_handle_t s_i2s_tx;
+static int16_t *a_pcm;
+static volatile uint32_t a_head, a_tail;
+
+/* Demodulator state, touched only by core 1 (audio sink). */
+static int32_t aud_pi, aud_pq;
+static bool aud_have;
+static float aud_dc, aud_lp1, aud_lp2, aud_phi;
+
+static inline void aud_memw(void) { __asm__ volatile("memw" ::: "memory"); }
+
+/* Fast atan2 approximation (error about 0.01 rad). */
+IRAM_ATTR static float aud_atan2(float y, float x) {
+    float ax = fabsf(x), ay = fabsf(y);
+    float a = ax > ay ? ay / (ax + 1e-20f) : ax / (ay + 1e-20f);
+    float z = a * a;
+    float r = ((-0.0464964749f * z + 0.15931422f) * z - 0.327622764f) * z * a + a;
+    if (ay > ax) r = 1.57079637f - r;
+    if (x < 0.0f) r = 3.14159274f - r;
+    if (y < 0.0f) r = -r;
+    return r;
+}
+
+/* Called on core 1 for every filtered IQ pair (250 kS/s, 16-bit).
+ * FM discriminator: phase step between samples, then DC block, 10 kHz low
+ * pass and 250 kS/s -> 48 kHz linear interpolation into the PCM ring. */
+IRAM_ATTR void local_ui_audio_sink(int32_t i, int32_t q) {
+    if (!aud_have) {
+        aud_pi = i;
+        aud_pq = q;
+        aud_have = true;
+        return;
+    }
+    float fi = (float)i, fq = (float)q;
+    float pi = (float)aud_pi, pq = (float)aud_pq;
+    aud_pi = i;
+    aud_pq = q;
+    float cross = fi * pq - fq * pi;
+    float dot = fi * pi + fq * pq;
+    float ang = aud_atan2(cross, dot);
+    /* DC blocker (~30 Hz at 250 kS/s). */
+    aud_dc += (ang - aud_dc) * 0.00075f;
+    ang -= aud_dc;
+    /* Two one-pole low passes (~10 kHz at 250 kS/s). */
+    aud_lp1 += (ang - aud_lp1) * 0.22f;
+    aud_lp2 += (aud_lp1 - aud_lp2) * 0.22f;
+    aud_phi += (float)AUD_SR / 250000.0f;
+    if (aud_phi >= 1.0f) {
+        aud_phi -= 1.0f;
+        float v = aud_lp1 + (aud_lp2 - aud_lp1) * (1.0f - aud_phi);
+        float smp = v * 7000.0f;
+        if (smp > 32000.0f) smp = 32000.0f;
+        if (smp < -32000.0f) smp = -32000.0f;
+        uint32_t h = a_head, n = (h + 1u) & (AUD_BUF - 1u);
+        if (a_pcm && n != a_tail) {
+            a_pcm[h] = (int16_t)smp;
+            aud_memw();
+            a_head = n;
+        }
+    }
+}
+
+/* Start audio capture; caller holds the radio lock. */
+static bool audio_begin_locked(void) {
+    if (!a_pcm) return false;
+    a_head = a_tail = 0;
+    aud_have = false;
+    aud_dc = aud_lp1 = aud_lp2 = aud_phi = 0.0f;
+    aud_memw();
+    return sdr_local_audio_start();
+}
+
+/* Start or stop audio from the UI (no radio lock held). */
+static void audio_set(bool on) {
+    if (on == ui_audio) return;
+    if (on) {
+        bool ok = false;
+        if (sdr_local_lock(RADIO_WAIT_MS)) {
+            ok = audio_begin_locked();
+            sdr_local_unlock();
+        }
+        ui_audio = ok;
+    } else {
+        if (sdr_local_lock(RADIO_WAIT_MS)) {
+            sdr_local_audio_stop();
+            sdr_local_unlock();
+        }
+        ui_audio = false;
+    }
+    ui_dirty = true;
+}
+
+static bool audio_i2s_init(void) {
+    if (s_i2s_tx) return true;
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.dma_desc_num = 4;
+    chan_cfg.dma_frame_num = 240;
+    chan_cfg.auto_clear = true;
+    if (i2s_new_channel(&chan_cfg, &s_i2s_tx, NULL) != ESP_OK) return false;
+    i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUD_SR),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg =
+            {
+                .mclk = I2S_GPIO_UNUSED,
+                .bclk = (gpio_num_t)AUD_GPIO_BCLK,
+                .ws = (gpio_num_t)AUD_GPIO_WS,
+                .dout = (gpio_num_t)AUD_GPIO_DOUT,
+                .din = I2S_GPIO_UNUSED,
+            },
+    };
+    if (i2s_channel_init_std_mode(s_i2s_tx, &std_cfg) != ESP_OK || i2s_channel_enable(s_i2s_tx) != ESP_OK) {
+        if (s_i2s_tx) i2s_del_channel(s_i2s_tx);
+        s_i2s_tx = NULL;
+        return false;
+    }
+    return true;
+}
+
+/* Core 0 audio output task: 48 kHz 16-bit stereo frames to the NS4168. */
+static void audio_task(void *arg) {
+    (void)arg;
+    int16_t out[2 * 240];
+    for (;;) {
+        if (!ui_audio) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+        if (!audio_i2s_init()) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        uint32_t t = a_tail, h = a_head;
+        uint32_t avail = (h - t) & (AUD_BUF - 1u);
+        size_t n = avail > 240u ? 240u : avail;
+        if (n == 0) {
+            memset(out, 0, sizeof(out));
+            n = 240;
+        } else {
+            for (uint32_t k = 0; k < n; k++) {
+                int16_t v = a_pcm[(t + k) & (AUD_BUF - 1u)];
+                out[2 * k] = v;
+                out[2 * k + 1] = v;
+            }
+            aud_memw();
+            a_tail = (t + n) & (AUD_BUF - 1u);
+        }
+        size_t wrote = 0;
+        (void)i2s_channel_write(s_i2s_tx, out, n * 4u, &wrote, pdMS_TO_TICKS(100));
+    }
+}
+
 /* ---- Controls ------------------------------------------------------------- */
 enum {
     ACT_NONE = 0,
@@ -710,8 +881,11 @@ static void tune_mhz(int f) {
     if (f > 6000) f = 6000;
     if ((unsigned)f == ui_freq) return;
     if (!sdr_local_lock(RADIO_WAIT_MS)) return;
+    bool aud = ui_audio;
+    if (aud) sdr_local_audio_stop();
     sdr_local_set_frequency((unsigned)f);
     ui_freq = sdr_local_get_frequency();
+    if (aud && !audio_begin_locked()) ui_audio = false;
     sdr_local_unlock();
     if ((unsigned)f == ui_freq) {
         clear_wf();
@@ -721,6 +895,8 @@ static void tune_mhz(int f) {
 
 static void gain_step(int delta) {
     if (!sdr_local_lock(RADIO_WAIT_MS)) return;
+    bool aud = ui_audio;
+    if (aud) sdr_local_audio_stop();
     sdr_local_gain_t g;
     sdr_local_get_gain(&g);
     int code = (g.manual ? (int)g.code : (int)ui_gain) + delta;
@@ -731,12 +907,15 @@ static void gain_step(int delta) {
     ui_manual = g.manual;
     ui_gain = g.code;
     ui_gain_max = g.maximum;
+    if (aud && !audio_begin_locked()) ui_audio = false;
     sdr_local_unlock();
     ui_dirty = true;
 }
 
 static void agc_toggle(void) {
     if (!sdr_local_lock(RADIO_WAIT_MS)) return;
+    bool aud = ui_audio;
+    if (aud) sdr_local_audio_stop();
     sdr_local_gain_t g;
     sdr_local_get_gain(&g);
     if (g.manual)
@@ -747,6 +926,7 @@ static void agc_toggle(void) {
     ui_manual = g.manual;
     ui_gain = g.code;
     ui_gain_max = g.maximum;
+    if (aud && !audio_begin_locked()) ui_audio = false;
     sdr_local_unlock();
     ui_dirty = true;
 }
@@ -803,7 +983,7 @@ static int preset_next(int cur) {
 }
 
 /* Settings menu rows: 0 DC fill, 1 average, 2 max hold, 3 span, 4 preset,
- * 5 rotate, 6 calibrate touch, 7 close. */
+ * 5 audio, 6 rotate, 7 calibrate touch, 8 close. */
 static void menu_adjust(int delta) {
     switch (menu_sel) {
     case 0:
@@ -823,7 +1003,10 @@ static void menu_adjust(int delta) {
     case 4:
         tune_mhz(preset_next((int)ui_freq));
         break;
-    case 5:
+    case MENU_AUDIO_ROW:
+        audio_set(!ui_audio);
+        break;
+    case MENU_ROT_ROW:
         ui_flip = !ui_flip;
         layout_update();
         if (wf_hist) {
@@ -1447,7 +1630,9 @@ static void render_top(void) {
         snprintf(freq, sizeof(freq), ">%s_", ui_edit);
     else
         snprintf(freq, sizeof(freq), "%u", ui_freq);
-    if (ui_paused)
+    if (ui_audio && sdr_local_audio_active())
+        snprintf(right, sizeof(right), "AUDIO");
+    else if (ui_paused)
         snprintf(right, sizeof(right), "PAUSED");
     else if (ui_manual)
         snprintf(right, sizeof(right), "%uM G%u", rate_span[ui_rate_idx], ui_gain);
@@ -1685,16 +1870,17 @@ static void render_cal(void) {
 /* Settings menu: extra options from the web page. Tap a row to change it;
  * tap the header to close. Keys/gamepad: D-pad moves, A/Enter changes, B/X close. */
 static void render_menu(void) {
-    static const char *const labels[MENU_ROWS] = {"DC FILL", "AVERAGE", "MAX HOLD", "SPAN", "PRESET", "ROTATE", "CALIBRATE", "CLOSE"};
+    static const char *const labels[MENU_ROWS] = {"DC FILL", "AVERAGE", "MAX HOLD", "SPAN", "PRESET", "AUDIO", "ROTATE", "CALIBRATE", "CLOSE"};
     char vals[MENU_ROWS][12];
     snprintf(vals[0], sizeof(vals[0]), "%s", ui_dc_fill ? "ON" : "OFF");
     snprintf(vals[1], sizeof(vals[1]), "%s", ui_avg ? "ON" : "OFF");
     snprintf(vals[2], sizeof(vals[2]), "%s", ui_maxhold ? "ON" : "OFF");
     snprintf(vals[3], sizeof(vals[3]), "%uM", rate_span[ui_rate_idx]);
     snprintf(vals[4], sizeof(vals[4]), "%d", preset_next((int)ui_freq));
-    snprintf(vals[5], sizeof(vals[5]), "%s", ui_flip ? "90" : "0");
-    vals[6][0] = 0;
-    vals[7][0] = 0;
+    snprintf(vals[MENU_AUDIO_ROW], sizeof(vals[MENU_AUDIO_ROW]), "%s", ui_audio ? "ON" : "OFF");
+    snprintf(vals[MENU_ROT_ROW], sizeof(vals[MENU_ROT_ROW]), "%s", ui_flip ? "90" : "0");
+    vals[MENU_CAL_ROW][0] = 0;
+    vals[MENU_CLOSE_ROW][0] = 0;
     const char *title = "SETTINGS";
     int tw = (int)strlen(title) * 12;
     int sy0 = MENU_Y0 + menu_sel * MENU_RH;
@@ -1705,7 +1891,7 @@ static void render_menu(void) {
             uint16_t *line = s_strip + r * ui_w;
             for (int x = 0; x < ui_w; x++) {
                 uint16_t c = COL_BG;
-                if (y == 21)
+                if (y == 17)
                     c = COL_GRID;
                 else if (y >= sy0 && y <= sy0 + MENU_RH - 2 && x >= 2 && x <= ui_w - 3) {
                     bool edge = (y < sy0 + 2) || (y > sy0 + MENU_RH - 4) || (x < 4) || (x > ui_w - 4);
@@ -1714,9 +1900,9 @@ static void render_menu(void) {
                 line[x] = __builtin_bswap16(c);
             }
         }
-        draw_text(s_strip, sy, rows, (ui_w - tw) / 2, 4, title, 2, COL_TRACE);
+        draw_text(s_strip, sy, rows, (ui_w - tw) / 2, 1, title, 2, COL_TRACE);
         for (int row = 0; row < MENU_ROWS; row++) {
-            int ty = MENU_Y0 + row * MENU_RH + 6;
+            int ty = MENU_Y0 + row * MENU_RH + 5;
             draw_text(s_strip, sy, rows, 12, ty, labels[row], 2, row == menu_sel ? COL_TEXT : COL_DIM);
             int vw = (int)strlen(vals[row]) * 12;
             if (vw > 0)
@@ -1868,6 +2054,9 @@ void local_ui_run(void) {
 
     controls_init();
 
+    a_pcm = ui_alloc(AUD_BUF * sizeof(int16_t));
+    xTaskCreatePinnedToCore(audio_task, "sdr_audio", 4096, NULL, 3, NULL, 0);
+
     gpio_config_t bl_cfg = {
         .pin_bit_mask = 1ULL << LCD_GPIO_BL,
         .mode = GPIO_MODE_OUTPUT,
@@ -1931,7 +2120,8 @@ void local_ui_run(void) {
                 }
             } else {
                 bool new_data = false;
-                if (!ui_paused) {
+                bool aud_now = ui_audio && sdr_local_audio_active();
+                if (!ui_paused && !aud_now) {
                     new_data = capture_frame();
                     if (new_data) push_wf_row();
                 }

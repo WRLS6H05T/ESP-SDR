@@ -47,7 +47,7 @@ if(IDF_TARGET STREQUAL "esp32s3")
     # SPEC-mode FFT; pinned submodule, the component manager stays disabled.
     list(APPEND dependencies esp-dsp)
     # Local mini UI: ST7789 display on SPI2, buttons/keyboard/gamepad on I2C.
-    list(APPEND dependencies esp_lcd esp_driver_spi esp_driver_i2c esp_rom)
+    list(APPEND dependencies esp_lcd esp_driver_spi esp_driver_i2c esp_driver_i2s esp_rom)
     list(APPEND fragments "${target_dir}/linker.lf")
     list(APPEND probes SAMPLE_RATE_PROBE FILTER_REGISTER_PROBE S3_RF_PROBE)
 elseif(IDF_TARGET STREQUAL "esp32c5" OR IDF_TARGET STREQUAL "esp32c6" OR IDF_TARGET STREQUAL "esp32c61")

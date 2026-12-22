@@ -48,3 +48,11 @@ void local_ui_debug(char *out, size_t len);
 
 /* Show the touch calibration screen (tap the orange top-left box). */
 void local_ui_calibrate(void);
+
+/* Audio output on the Media I/O speaker (NS4168, I2S). Demo: FM audio of
+ * the tuned signal. Call with the radio lock held. */
+bool sdr_local_audio_start(void);
+void sdr_local_audio_stop(void);
+bool sdr_local_audio_active(void);
+/* Demodulator sink, implemented in local_ui.c and called on core 1. */
+void local_ui_audio_sink(int32_t i, int32_t q);

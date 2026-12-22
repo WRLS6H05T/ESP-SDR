@@ -15,7 +15,7 @@ Open `index.html` in a browser to see how the store entry will look.
 | Upstream source | https://github.com/ESPARGOS/esp-sdr |
 | Project source | https://github.com/WRLS6H05T/ESP-SDR |
 | Mandatory modules | Core: ESP32 1.0 |
-| Optional modules | Gamepad (Bottom) 1.0, Keyboard (Bottom) 1.0 |
+| Optional modules | Gamepad (Bottom) 1.0, Keyboard (Bottom) 1.0, Media I/O 1.0 |
 | Runs on (Complete Builds) | Cyber Deck Plus (tested); Cyber Deck (not tested) |
 | Tested hardware | Attaky Cyber Deck Plus — Core: ESP32 1.0 (ESP32-S3, 16 MB flash, 8 MB PSRAM), 2.4 GHz antenna on the Core U.FL connector |
 
@@ -35,7 +35,11 @@ Features:
 - Drag the spectrum or waterfall to scroll the frequency.
 - Settings menu (Core Boot button, gamepad L2, or right half of the top bar):
   DC fill, average, max hold, span 80 / 40 / 16 MHz, preset 2412 / 2442 /
-  5500 MHz, rotate 0 or 90 degrees, calibrate touch, and close.
+  5500 MHz, audio ON / OFF, rotate 0 or 90 degrees, calibrate touch, and close.
+- Audio on the Media I/O speaker: turn AUDIO ON to hear FM audio from the
+  tuned signal. A small FM demodulator runs on the ESP32-S3 and feeds the
+  NS4168 amp on the Media I/O module over I2S. Tune to a signal first. The
+  top bar shows AUDIO.
 - Rotate 90 turns the screen to a 240×320 portrait layout with upright text
   and the top bar at the button edge. Touch and the button map turn with it.
   The setting is saved.
@@ -54,9 +58,13 @@ Notes:
 
 - Receive only. This firmware does not transmit.
 - Unofficial community port. Not made or supported by Attaky.
-- For the 16 MB flash only. The app starts at 0x10000 and is 765,456 bytes.
+- For the 16 MB flash only. The app starts at 0x10000 and is 788,000 bytes.
   A launcher build for the Attaky bmorcelli Launcher (SD card install) is
   available too.
+- Audio output needs the Media I/O module (NS4168 speaker amp, I2S on
+  BCLK IO17, SDATA IO18, LRCLK IO21). It is a simple FM demodulator of the
+  tuned signal, not a full broadcast receiver. The Web UI does not work while
+  AUDIO is ON: serial commands answer ERR busy. Set AUDIO OFF to use it again.
 
 ## Flash files (upload these to the store)
 
@@ -64,7 +72,7 @@ Notes:
 | --- | --- | --- | --- |
 | `0x0` | ESP-SDR-1.0-A001-bootloader.bin | 22,512 | `9dc4c24e1ce41cfa9d6015d8ff5f5af8ee908f370341a3629c82a3b53f92985a` |
 | `0x8000` | ESP-SDR-1.0-A001-partitions.bin | 3,072 | `7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820` |
-| `0x10000` | ESP-SDR-1.0-A001-firmware.bin | 765,456 | `3a664ec6d493e142865f31f7e4612458b450b930b16b7241d9bc55aab082e7eb` |
+| `0x10000` | ESP-SDR-1.0-A001-firmware.bin | 788,000 | `96176bf5c6c0ca12074bfb04fe09be923e6f7f7c38dcd20702fa79bc760618bd` |
 
 The partition table has no OTA slot (single factory app). Do not add a
 `boot_app0.bin` at `0xe000`.
@@ -89,11 +97,11 @@ Listen to the 2.4 GHz spectrum on the Attaky Cyber Deck Plus. No computer needed
 
 `publish/launcher/ESP-SDR-1.0-A001.bin` is the same app image as
 `ESP-SDR-1.0-A001-firmware.bin` (0x10000). It is a plain app image (magic
-`0xE9`, ESP32-S3, 765,456 bytes), the same format as the other SD-card app
+`0xE9`, ESP32-S3, 788,000 bytes), the same format as the other SD-card app
 firmware in Attaky-Launcher-Firmware-Ports. Launcher installs it from the SD
 card into an app partition (1.5 MB test partition or a new OTA app label). To
 install: copy the bin to a FAT32 SD card, open Launcher > SD, select the file,
-Install. `publish/launcher/ESP-SDR-1.0-A001-merged-0x0.bin` (830,992 bytes) is
+Install. `publish/launcher/ESP-SDR-1.0-A001-merged-0x0.bin` (853,536 bytes) is
 the full flash image for offset 0x0: bootloader + partition table + app. Use
 it for a single-file flash at 0x0 (esptool or the Attaky site). Launcher also
 accepts merged images from SD, but the app-only bin above is the tested
@@ -105,8 +113,8 @@ the Launcher image.
 
 - App image header: magic `0xE9`, ESP32-S3 chip id `0x9`, flash mode DIO,
   16 MB flash size, same as the working launcher ports.
-- Size 0xbae10 (765,456 bytes) fits the 1.5 MB launcher app partition
-  (0x180000) with 0x451f0 bytes free, and fits the 16 MB layout.
+- Size 0xc0620 (788,000 bytes) fits the 1.5 MB launcher app partition
+  (0x180000) with 0x3f9e0 bytes free, and fits the 16 MB layout.
 - Icon: `img/icon.png` (512 x 512).
 - `SHA256SUMS` in `fwstore/` and `launcher/` matches the files.
 - Flashed to the Cyber Deck Plus (COM8) and boot checked with `UIDBG`.

@@ -711,6 +711,11 @@ static struct {
     uint8_t flags, gain;
     uint8_t *out; /* heap: header + payload + CRC */
 } iqs;
+/* ---- on-device audio mode (ESP32-S3 core 1) ----------------------------- */
+static volatile uint32_t audio_req, audio_stop_req, audio_running, audio_done;
+static volatile bool audio_mode; /* ring_capture_run driven by core 1 audio */
+static ring_config_t audio_cfg;
+static ring_audio_sink_t audio_sink;
 static void iqs_flush(void);
 static inline void iqs_put(int32_t i, int32_t q);
 
@@ -889,6 +894,10 @@ static void fir_free(void) {
 }
 static bool fir_setup(uint32_t D) {
     if (D < 64u || (D & (D - 1u))) return false;
+    /* Reuse the filters when the decimation is the same (audio mode keeps
+     * them between runs); free them when it changed. */
+    if (fs1.h && fs2.h && fs1.D == 8u && fs2.D == D / 8u && fir_oi && fir_oq) return true;
+    if (fs1.h || fs2.h) fir_free();
     uint32_t D2 = D / 8u, L2 = (18u * D2 + 7u) & ~7u;
     if (L2 > 256u) L2 = 256u;
     fir_oi = fir_alloc(2u * 80u);
@@ -898,6 +907,7 @@ static bool fir_setup(uint32_t D) {
 }
 
 IRAM_ATTR static void iqs_flush(void) {
+    if (audio_mode) return;
     if (!iqs.fill) return;
     unsigned per = iqs.bits == 16 ? 4u : iqs.bits == 8 ? 2u : 1u;
     iqs_header_t h = {.magic = IQS_MAGIC,
@@ -939,6 +949,11 @@ IRAM_ATTR static inline void iqs_put(int32_t i, int32_t q) {
         q = lim;
     else if (q < -lim - 1)
         q = -lim - 1;
+    if (audio_mode) {
+        if (audio_sink) audio_sink(i, q);
+        iqs.out_index++;
+        return;
+    }
     uint8_t *o = iqs.out + sizeof(iqs_header_t) + iqs.fill;
     if (iqs.bits == 8) {
         o[0] = (uint8_t)i;
@@ -1453,7 +1468,24 @@ IRAM_ATTR void s3_core1_main(void) {
     c1.alive = 1;
     MEMW();
     for (;;) {
-        while (c1.run == run_seen) {}
+        while (c1.run == run_seen && !audio_req) {}
+        if (audio_req) {
+            audio_req = 0;
+            audio_stop_req = 0;
+            audio_done = 0;
+            audio_mode = true;
+            audio_running = 1;
+            MEMW();
+            ring_result_t ar;
+            ring_capture_run(&audio_cfg, &ar);
+            MEMW();
+            audio_running = 0;
+            audio_mode = false;
+            audio_done = 1;
+            run_seen = c1.run;
+            MEMW();
+            continue;
+        }
         run_seen = c1.run;
         MEMW();
         uint32_t taken = 0;
@@ -1667,7 +1699,7 @@ RING_HOT void ring_capture_run(const ring_config_t *cfg, ring_result_t *r) {
          * first slices are gated correctly (+15 % for cache/bus variation). */
         r->work_max = longest + longest / 7u;
     }
-    const bool dual = (spec || iq) && ring_capture_dual_active();
+    const bool dual = (spec || iq) && ring_capture_dual_active() && !audio_mode;
     memset(&sx, 0, sizeof(sx));
     ld.c0_busy = ld.c1_busy = 0;
     sx.heap_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
@@ -1755,6 +1787,7 @@ RING_HOT void ring_capture_run(const ring_config_t *cfg, ring_result_t *r) {
             if (!stop_checked && written >= THRESHOLD / 2) {
                 stop_checked = true;
                 if (!stop && duration_us && esp_timer_get_time() - t_start >= duration_us) stop = true;
+                if (!stop && audio_mode && audio_stop_req) stop = true;
                 /* Nobody has read anything for 2 s (host closed or hung): end
                  * an open-ended SPEC or IQS run instead of streaming forever. */
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -1767,7 +1800,7 @@ RING_HOT void ring_capture_run(const ring_config_t *cfg, ring_result_t *r) {
                     stop = true;
                     r->stopped_by_host = true;
                 }
-                if (!stop && !capture && ring_input_available()) {
+                if (!stop && !capture && !audio_mode && ring_input_available()) {
                     stop = true;
                     r->stopped_by_host = true;
                 }
@@ -1993,7 +2026,7 @@ RING_HOT void ring_capture_run(const ring_config_t *cfg, ring_result_t *r) {
     REG_WRITE(DUMP_BANK_SELECT_REG, bank_sel_saved);
     r->elapsed_us = (uint64_t)(esp_timer_get_time() - t_start);
     r->pairs = index;
-    (void)host_input(); /* consume the stop request so the parser never sees it */
+    if (!audio_mode) (void)host_input(); /* consume the stop request so the parser never sees it */
 #if !CONFIG_IDF_TARGET_ESP32S3
     if (spec) {
         while (scalar_work()) txq_pump();
@@ -2017,9 +2050,11 @@ RING_HOT void ring_capture_run(const ring_config_t *cfg, ring_result_t *r) {
         }
     } else if (iq) {
         while (iqs_slice(4096u)) txq_pump();
-        iqs_flush();
-        r->ffts = iqs.lost_pairs;
-        fir_free();
+        if (!audio_mode) {
+            iqs_flush();
+            r->ffts = iqs.lost_pairs;
+            fir_free();
+        }
         r->work_max = iqs_done ? (uint32_t)(iqs_cyc * 100u / iqs_done) : 0; /* cycles/pair x100 */
     } else if (spec) {
         while (work_slice()) txq_pump();
@@ -2035,3 +2070,43 @@ RING_HOT void ring_capture_run(const ring_config_t *cfg, ring_result_t *r) {
     int64_t deadline = esp_timer_get_time() + 500000;
     while (txq_head != txq_tail && esp_timer_get_time() < deadline) txq_pump();
 }
+
+#if CONFIG_IDF_TARGET_ESP32S3
+/* ---- on-device audio API (called from core 0, runs on core 1) ----------- */
+bool ring_audio_prepare(unsigned rate, unsigned dec, ring_audio_sink_t sink) {
+    if (audio_running || audio_req) return false;
+    if (rate != 0 && rate != 1 && rate != 6) return false;
+    if (dec < 64u || dec > 1024u || (dec & (dec - 1u))) return false;
+    if (!sink || !ring_capture_core1_alive()) return false;
+    if (!iqs.out) {
+        iqs.out = heap_caps_malloc(sizeof(iqs_header_t) + IQS_PAYLOAD + 4, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+        if (!iqs.out) return false;
+    }
+    if (!fir_setup(dec)) return false;
+    audio_cfg = (ring_config_t){0};
+    audio_cfg.mode = RING_MODE_IQ;
+    audio_cfg.rate = rate;
+    audio_cfg.duration_ms = 3600000u;
+    audio_cfg.iq_dec = dec;
+    audio_cfg.iq_bits = 16;
+    audio_cfg.iq_shift = 0;
+    audio_cfg.iq_rot = false;
+    audio_sink = sink;
+    return true;
+}
+bool ring_audio_start(void) {
+    if (audio_running || audio_req) return false;
+    audio_done = 0;
+    MEMW();
+    audio_req = 1;
+    MEMW();
+    return true;
+}
+void ring_audio_stop(void) {
+    audio_stop_req = 1;
+    MEMW();
+}
+bool ring_audio_running(void) {
+    return audio_running != 0 || audio_req != 0;
+}
+#endif

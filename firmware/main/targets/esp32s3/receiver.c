@@ -500,6 +500,30 @@ const uint32_t *sdr_local_iq(void) {
     return IQ_BUFFER;
 }
 
+/* On-device audio: continuous 16 MS/s capture on core 1 with a 64x FIR
+ * decimation (250 kS/s complex); local_ui_audio_sink() demodulates it.
+ * The caller holds the radio lock. */
+bool sdr_local_audio_start(void) {
+    prepare_rx();
+    if (!gain_applied) return false;
+    if (!ring_audio_prepare(6, 64, local_ui_audio_sink)) return false;
+    rx_filter_apply();
+    if (!ring_audio_start()) {
+        rx_filter_restore();
+        return false;
+    }
+    return true;
+}
+void sdr_local_audio_stop(void) {
+    ring_audio_stop();
+    int64_t t0 = esp_timer_get_time();
+    while (ring_audio_running() && esp_timer_get_time() - t0 < 300000) vTaskDelay(pdMS_TO_TICKS(2));
+    rx_filter_restore();
+}
+bool sdr_local_audio_active(void) {
+    return ring_audio_running();
+}
+
 #define BURST_ID       "S3SDR"
 #define BURST_MAX_RATE 6
 #include "burst_commands.h"
@@ -585,7 +609,11 @@ static void handle_command(char *line) {
  * radio_lock. Binary replies are sent while the lock is held. */
 static void handle_command_locked(char *line) {
     if (radio_lock) xSemaphoreTake(radio_lock, portMAX_DELAY);
-    handle_command(line);
+    if (sdr_local_audio_active() && strcmp(line, "UIDBG") != 0 && strcmp(line, "TOUCHCAL") != 0) {
+        reply("ERR busy\n"); /* audio mode uses the receiver */
+    } else {
+        handle_command(line);
+    }
     if (radio_lock) xSemaphoreGive(radio_lock);
 }
 
